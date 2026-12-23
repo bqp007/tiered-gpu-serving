@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""The only command the scaler's SSH key may run on a GPU or router machine."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+CONFIG_PATH = "/etc/tiered-gpu-serving/machine.json"
+BUSY_MIB = 1024
+LABELS = ("tgs.deployment", "tgs.number", "tgs.gpus", "tgs.port")
+
+
+class Refused(Exception):
+    """A request or command failed; the message goes to stderr."""
+
+
+def _load_config() -> Dict[str, Any]:
+    path = CONFIG_PATH
+    if os.geteuid() != 0:
+        path = os.environ.get("TGS_MACHINE_CONFIG") or CONFIG_PATH
+    try:
+        with open(path, "r", encoding="utf-8") as stream:
+            config = json.load(stream)
+    except (OSError, ValueError) as error:
+        raise Refused(f"cannot read machine config {path}: {error}") from error
+    if not isinstance(config, dict):
+        raise Refused(f"machine config {path} must be a JSON object")
+    return config
+
+
+def _request() -> List[str]:
+    raw = os.environ.get("SSH_ORIGINAL_COMMAND", "")
+    try:
+        words = shlex.split(raw)
+    except ValueError as error:
+        raise Refused(f"cannot parse request: {error}") from error
+    if not words:
+        raise Refused("no request in SSH_ORIGINAL_COMMAND")
+    return words
+
+
+def _need(config: Dict[str, Any], keys: Sequence[str]) -> None:
+    missing = [key for key in keys if key not in config]
+    if missing:
+        raise Refused(f"this machine is not configured for that request: machine config has no {', '.join(missing)}")
+
+
+def _gpu_settings(config: Dict[str, Any]) -> Tuple[List[int], Tuple[int, int], Dict[str, str]]:
+    _need(config, ("gpus", "ports", "compose_files"))
+    gpus = config["gpus"]
+    if not isinstance(gpus, list) or not all(isinstance(g, int) and not isinstance(g, bool) for g in gpus):
+        raise Refused("machine config: gpus must be a list of GPU numbers")
+    ports = config["ports"]
+    valid_ports = isinstance(ports, list) and len(ports) == 2
+    if not valid_ports or not all(isinstance(p, int) and not isinstance(p, bool) for p in ports):
+        raise Refused("machine config: ports must be [first, last] port numbers")
+    compose_files = config["compose_files"]
+    if not isinstance(compose_files, dict) or not all(
+        isinstance(name, str) and isinstance(path, str) for name, path in compose_files.items()
+    ):
+        raise Refused("machine config: compose_files must map deployment names to file paths")
+    return gpus, (ports[0], ports[1]), compose_files
+
+
+def _router_settings(config: Dict[str, Any]) -> Tuple[str, str, List[str], List[str]]:
+    _need(config, ("route_dir", "domain", "routes", "backends"))
+    route_dir, domain = config["route_dir"], config["domain"]
+    if not isinstance(route_dir, str) or not isinstance(domain, str):
+        raise Refused("machine config: route_dir must be a path and domain a host name")
+    for key in ("routes", "backends"):
+        if not isinstance(config[key], list) or not all(isinstance(item, str) for item in config[key]):
+            raise Refused(f"machine config: {key} must be a list of names")
+    return route_dir, domain, config["routes"], config["backends"]
+
+
+def _run(args: List[str], env: Optional[Dict[str, str]] = None) -> str:
+    try:
+        result = subprocess.run(args, env=env, capture_output=True, text=True)
+    except OSError as error:
+        raise Refused(f"{args[0]}: {error}") from error
+    if result.returncode != 0:
+        message = result.stderr.strip() or f"{' '.join(args)} failed with exit code {result.returncode}"
+        raise Refused(message)
+    return result.stdout
+
+
+def _number(text: str, what: str, low: int, high: int) -> int:
+    if not re.fullmatch(r"[0-9]+", text):
+        raise Refused(f"{what} must be a number, not {text!r}")
+    value = int(text)
+    if not low <= value <= high:
+        raise Refused(f"{what} must be from {low} to {high}, not {value}")
+    return value
+
+
+def _gpu_list(text: str, allowed: Sequence[int]) -> List[int]:
+    chosen: List[int] = []
+    for part in text.split(","):
+        if not re.fullmatch(r"[0-9]+", part):
+            raise Refused(f"GPUs must be a comma-separated list of numbers, not {text!r}")
+        gpu = int(part)
+        if gpu not in allowed:
+            raise Refused(f"GPU {gpu} is not allowed on this machine; allowed: {sorted(allowed)}")
+        if gpu in chosen:
+            raise Refused(f"GPU {gpu} is listed more than once")
+        chosen.append(gpu)
+    return chosen
+
+
+def _compose_env(deployment: str, number: str, gpus: str, port: str) -> Dict[str, str]:
+    env = dict(os.environ)
+    env.update({"TGS_DEPLOYMENT": deployment, "TGS_NUMBER": number, "TGS_GPUS": gpus, "TGS_PORT": port})
+    return env
+
+
+def _handle(words: List[str], config: Dict[str, Any]) -> Dict[str, Any]:
+    command, args = words[0], words[1:]
+    if command == "list":
+        return _list(config, args)
+    if command == "start":
+        return _start(config, args)
+    if command == "stop":
+        return _stop(config, args)
+    if command == "route":
+        return _route(config, args)
+    raise Refused(f"unknown request {command!r}; expected list, start, stop or route")
+
+
+def _list(config: Dict[str, Any], args: List[str]) -> Dict[str, Any]:
+    _gpu_settings(config)
+    if args:
+        raise Refused("usage: list")
+    output = _run(["docker", "ps", "-a", "--filter", "label=tgs.deployment", "--format", "json"])
+    ids: List[str] = []
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except ValueError as error:
+            raise Refused(f"unexpected docker ps output: {line!r}") from error
+        if not isinstance(item, dict) or "ID" not in item:
+            raise Refused(f"unexpected docker ps output: {line!r}")
+        ids.append(str(item["ID"]))
+    copies: List[Dict[str, Any]] = []
+    if ids:
+        output = _run(["docker", "inspect", *ids])
+        try:
+            containers = json.loads(output)
+        except ValueError as error:
+            raise Refused(f"unexpected docker inspect output: {error}") from error
+        if not isinstance(containers, list):
+            raise Refused("unexpected docker inspect output")
+        for container in containers:
+            copy = _copy_from(container)
+            if copy is not None:
+                copies.append(copy)
+    return {"copies": copies, "busy_gpus": _busy_gpus()}
+
+
+def _copy_from(container: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(container, dict):
+        raise Refused("unexpected docker inspect entry")
+    labels = (container.get("Config") or {}).get("Labels") or {}
+    if not isinstance(labels, dict):
+        raise Refused(f"container {container.get('Id', '?')}: labels are not a mapping")
+    if not all(label in labels for label in LABELS):
+        return None
+    try:
+        number = int(labels["tgs.number"])
+        gpus = [int(part) for part in labels["tgs.gpus"].split(",")]
+        port = int(labels["tgs.port"])
+    except (TypeError, ValueError) as error:
+        raise Refused(f"container {container.get('Id', '?')}: invalid tgs labels") from error
+    state = container.get("State") or {}
+    return {
+        "deployment": labels["tgs.deployment"],
+        "number": number,
+        "gpus": gpus,
+        "port": port,
+        "state": "running" if state.get("Running") else "stopped",
+        "started_at": state.get("StartedAt", ""),
+    }
+
+
+def _busy_gpus() -> List[int]:
+    output = _run(["nvidia-smi", "--query-gpu=index,memory.used", "--format=csv,noheader,nounits"])
+    busy: List[int] = []
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) != 2:
+            raise Refused(f"unexpected nvidia-smi output: {line!r}")
+        try:
+            index = int(parts[0])
+            used = float(parts[1])
+        except ValueError as error:
+            raise Refused(f"unexpected nvidia-smi output: {line!r}") from error
+        if used > BUSY_MIB:
+            busy.append(index)
+    return busy
+
+
+def _start(config: Dict[str, Any], args: List[str]) -> Dict[str, Any]:
+    allowed_gpus, ports, compose_files = _gpu_settings(config)
+    if len(args) != 4:
+        raise Refused("usage: start <deployment> <number> <gpu,gpu> <port>")
+    deployment, number_text, gpus_text, port_text = args
+    if deployment not in compose_files:
+        raise Refused(f"unknown deployment {deployment!r}; configured: {sorted(compose_files)}")
+    number = _number(number_text, "number", 1, 999)
+    gpus = _gpu_list(gpus_text, allowed_gpus)
+    port = _number(port_text, "port", ports[0], ports[1])
+    project = f"tgs-{deployment}-{number}"
+    env = _compose_env(deployment, str(number), ",".join(str(gpu) for gpu in gpus), str(port))
+    _run(["docker", "compose", "-p", project, "-f", compose_files[deployment], "up", "-d"], env=env)
+    return {"started": project}
+
+
+def _stop(config: Dict[str, Any], args: List[str]) -> Dict[str, Any]:
+    allowed_gpus, ports, compose_files = _gpu_settings(config)
+    if len(args) != 2:
+        raise Refused("usage: stop <deployment> <number>")
+    deployment, number_text = args
+    if deployment not in compose_files:
+        raise Refused(f"unknown deployment {deployment!r}; configured: {sorted(compose_files)}")
+    number = _number(number_text, "number", 1, 999)
+    project = f"tgs-{deployment}-{number}"
+    # Compose parses the file on `down`; give it valid values that create nothing.
+    harmless_gpu = str(allowed_gpus[0]) if allowed_gpus else ""
+    env = _compose_env(deployment, str(number), harmless_gpu, str(ports[0]))
+    _run(["docker", "compose", "-p", project, "-f", compose_files[deployment], "down"], env=env)
+    return {"stopped": project}
+
+
+def _route(config: Dict[str, Any], args: List[str]) -> Dict[str, Any]:
+    route_dir, domain, routes, backends = _router_settings(config)
+    if len(args) < 3:
+        raise Refused("usage: route <deployment> <limit> <url> [<url> ...]")
+    deployment, limit_text, urls = args[0], args[1], args[2:]
+    if deployment not in routes:
+        raise Refused(f"deployment {deployment!r} is not allowed to have a route here; allowed: {sorted(routes)}")
+    limit = _number(limit_text, "limit", 1, 1_000_000)
+    for url in urls:
+        match = re.fullmatch(r"http://([A-Za-z0-9.-]+):[0-9]{1,5}", url)
+        if match is None or match[1] not in backends:
+            raise Refused(f"{url!r} is not on an allowed machine; allowed: {sorted(backends)}")
+    path = os.path.join(route_dir, deployment + ".yaml")
+    _atomic_write(path, route_dir, json.dumps(_traefik_file(deployment, domain, limit, urls), indent=2).encode())
+    return {"written": path}
+
+
+def _traefik_file(deployment: str, domain: str, limit: int, urls: List[str]) -> Dict[str, Any]:
+    """JSON is valid YAML, so Traefik reads it from a .yaml file."""
+    rule = f"Host(`{deployment}.{domain}`) && PathPrefix(`/v1/`)"
+    balancer = {
+        "strategy": "p2c",
+        "servers": [{"url": url} for url in urls],
+        "healthCheck": {"path": "/health", "interval": "5s", "timeout": "3s"},
+    }
+    return {
+        "http": {
+            "routers": {deployment: {"rule": rule, "service": deployment, "middlewares": [f"{deployment}-limit"]}},
+            # Counted per host name, so per deployment. Traefik answers the excess with HTTP 429.
+            "middlewares": {f"{deployment}-limit": {"inFlightReq": {"amount": limit}}},
+            "services": {deployment: {"loadBalancer": balancer}},
+        }
+    }
+
+
+def _atomic_write(path: str, directory: str, data: bytes) -> None:
+    try:
+        fd, tmp_path = tempfile.mkstemp(prefix=".tgs-route-", suffix=".tmp", dir=directory)
+    except OSError as error:
+        raise Refused(f"cannot write route file {path}: {error}") from error
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                fd = -1  # the stream closes it now
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+        finally:
+            if fd != -1:
+                os.close(fd)
+        os.replace(tmp_path, path)
+    except OSError as error:
+        try:
+            os.unlink(tmp_path)
+        except OSError as cleanup_error:
+            message = f"cannot write route file {path}: {error}; cannot remove {tmp_path}: {cleanup_error}"
+            raise Refused(message) from error
+        raise Refused(f"cannot write route file {path}: {error}") from error
+
+
+def main() -> int:
+    try:
+        config = _load_config()
+        result = _handle(_request(), config)
+    except Refused as error:
+        print(f"tgs-machine: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

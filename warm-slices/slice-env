@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Print the machine's MIG slices as variables for Docker compose: SLICE_<gpu>_<profile>_<n>=<MIG ID>.
+
+A slice gets a new ID each time the layout is created, so also after a reboot. The variable's name
+stays the same: GPU 3's first 2g.20gb slice is SLICE_3_2G_20GB_0.
+"""
+
+import re
+import subprocess
+import sys
+from collections import Counter
+
+GPU = re.compile(r"GPU (\d+): ")
+SLICE = re.compile(r"\s+MIG (\S+)\s+Device\s+\d+: \(UUID: (MIG-\S+)\)")
+
+
+def variables(listing: str) -> "list[str]":
+    """`listing` is the output of `nvidia-smi -L`."""
+    lines, gpu, seen = [], None, Counter()
+    for line in listing.splitlines():
+        if match := GPU.match(line):
+            gpu = match[1]
+        elif match := SLICE.match(line):
+            name = f"SLICE_{gpu}_{re.sub('[^0-9A-Z]', '_', match[1].upper())}"
+            lines.append(f"{name}_{seen[name]}={match[2]}")
+            seen[name] += 1
+    return lines
+
+
+if __name__ == "__main__":
+    found = variables(subprocess.run(["nvidia-smi", "-L"], check=True, capture_output=True, text=True).stdout)
+    if not found:
+        sys.exit("slice-env: this machine has no MIG slices")
+    print("\n".join(found))

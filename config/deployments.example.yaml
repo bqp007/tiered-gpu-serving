@@ -1,0 +1,60 @@
+# One record per deployment (one team's one model). Copy to deployments.yaml. All values here are examples.
+# Leave out a field you do not know: the weekly report lists what is missing.
+
+deployments:
+  - name: search-rerank
+    team: search
+    model: BAAI/bge-reranker-v2-m3
+    engine: vllm
+    gpu_type: A100-80GB
+    setup: shared_gpu
+    placed_on: [gpu-c]          # machine of each copy that runs today
+    serving_flags: ["--max-model-len", "1024"]
+    weights_gb: 1.1
+    gpu_memory_gb: 8.4          # held by one copy today
+    # The four answers that decide the tier:
+    latency_slo_ms: 300         # p95; time to first token for LLMs
+    needs_isolation: false      # must not share GPU memory with other teams' models
+    outage_accepted: true       # may be without service until its copy restarts after a machine failure
+    accepted_wait_s: 5          # longest wait for a wake after idle time
+    # From a load test of one copy:
+    capacity: {rps: 40, concurrent: 16}
+    warm_up: {path: /v1/rerank, body: {query: warm up, documents: [warm up]}}
+
+  - name: chat-small
+    team: assistant
+    model: Qwen/Qwen3-4B
+    engine: vllm
+    gpu_type: A100-80GB
+    setup: shared_gpu
+    placed_on: [gpu-c]
+    weights_gb: 8
+    gpu_memory_gb: 24
+    latency_slo_ms: 500
+    needs_isolation: false
+    outage_accepted: true
+    accepted_wait_s: 3
+    capacity: {rps: 10, concurrent: 32}
+    warm_up: {path: /v1/completions, body: {prompt: warm up, max_tokens: 1}}
+
+  - name: chat-large
+    team: assistant
+    model: Qwen/Qwen3-32B
+    engine: vllm
+    gpu_type: H100-80GB
+    setup: whole_gpu
+    placed_on: [gpu-a, gpu-a, gpu-b]
+    gpus_per_copy: 1
+    weights_gb: 65
+    gpu_memory_gb: 74
+    latency_slo_ms: 800
+    needs_isolation: true
+    outage_accepted: false
+    accepted_wait_s: 0
+    capacity: {rps: 6, concurrent: 24}
+    # Only for the scaler (Part 3):
+    forecast_peak_rps: 40
+    copy_start_s: 180
+    priority: 1                 # 1: a user waits; 2: user-facing, later is fine; 3: internal
+    planned_floors:
+      - {copies: 4, start: 2027-01-15T19:00:00+07:00, end: 2027-01-15T21:00:00+07:00}

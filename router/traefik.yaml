@@ -1,0 +1,24 @@
+# Traefik's static settings, the same on both instances. The copy list is the folder in `providers`.
+entryPoints:
+  web:
+    address: ":80"
+    transport:
+      respondingTimeouts:
+        readTimeout: 0s  # a request may wait for a wake, then stream for minutes
+
+providers:
+  file:
+    directory: /etc/traefik/routes  # mount the folder, not one file: a rename replaces the file
+    watch: true
+
+api:
+  insecure: true  # port 8080, read by the scaler; open it to the scaler's machine only
+
+metrics:
+  prometheus:
+    addServicesLabels: true
+
+ping: {}  # keepalived asks it whether this instance works
+accessLog: {}
+log:
+  level: INFO

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" font-family="Helvetica, Arial, sans-serif" font-size="15" role="img" aria-labelledby="t d">
+  <title id="t">Request path and control path</title>
+  <desc id="d">Clients send requests to Traefik. Traefik sends each one to a copy of a tier 1 or tier 2 deployment, or to the llama-swap of a sleep group. The scaler reads the load from Prometheus, starts and stops tier 1 copies through tgs-machine and writes the copy list that Traefik reads.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#222"/></marker>
+  </defs>
+  <rect width="960" height="470" fill="#fff"/>
+  <g fill="#fff" stroke="#222" stroke-width="1.5">
+    <rect x="20" y="150" width="120" height="60" rx="4"/>
+    <rect x="215" y="130" width="170" height="100" rx="4"/>
+    <rect x="560" y="20" width="380" height="110" rx="4"/>
+    <rect x="560" y="150" width="380" height="80" rx="4"/>
+    <rect x="560" y="250" width="380" height="110" rx="4"/>
+    <rect x="215" y="380" width="170" height="60" rx="4"/>
+    <rect x="560" y="390" width="380" height="50" rx="4"/>
+    <g stroke-width="1">
+      <rect x="575" y="76" width="110" height="40"/>
+      <rect x="697" y="76" width="110" height="40" fill="#ddd"/><rect x="819" y="76" width="106" height="40" fill="#ddd"/>
+      <rect x="575" y="184" width="110" height="34"/><rect x="697" y="184" width="110" height="34"/>
+      <rect x="575" y="306" width="110" height="40"/><rect x="697" y="306" width="110" height="40"/>
+      <rect x="819" y="306" width="106" height="40" stroke-dasharray="5 4"/>
+    </g>
+  </g>
+  <g fill="#222">
+    <text x="80" y="185" text-anchor="middle">Clients</text>
+    <text x="300" y="168" text-anchor="middle" font-weight="bold">Traefik</text>
+    <text x="300" y="191" text-anchor="middle" font-size="13">one host name</text>
+    <text x="300" y="208" text-anchor="middle" font-size="13">per deployment</text>
+    <text x="575" y="46"><tspan font-weight="bold">Tier 3, sleep group:</tspan> several models, one GPU</text>
+    <text x="575" y="66" font-size="13">llama-swap wakes a member for its request</text>
+    <text x="630" y="101" text-anchor="middle" font-size="13">awake</text><text x="752" y="101" text-anchor="middle" font-size="13">asleep</text>
+    <text x="872" y="101" text-anchor="middle" font-size="13">asleep</text>
+    <text x="575" y="174"><tspan font-weight="bold">Tier 2, warm slice:</tspan> MIG slices of one GPU</text>
+    <text x="630" y="206" text-anchor="middle" font-size="13">slice 1</text><text x="752" y="206" text-anchor="middle" font-size="13">slice 2</text>
+    <text x="575" y="276"><tspan font-weight="bold">Tier 1, dedicated:</tspan> whole GPUs per copy</text>
+    <text x="575" y="296" font-size="13">copies between a floor and a ceiling</text>
+    <text x="630" y="331" text-anchor="middle" font-size="13">copy 1</text><text x="752" y="331" text-anchor="middle" font-size="13">copy 2</text>
+    <text x="872" y="331" text-anchor="middle" font-size="13">at a peak</text>
+    <text x="300" y="416" text-anchor="middle" font-weight="bold">Scaler</text>
+    <text x="750" y="420" text-anchor="middle">Prometheus: requests per deployment</text>
+    <text x="312" y="312" font-size="13">copy list</text>
+    <text x="438" y="390" text-anchor="middle" font-size="13">start, stop</text>
+    <text x="472" y="432" text-anchor="middle" font-size="13">load</text>
+  </g>
+  <g fill="none" stroke="#222" stroke-width="1.5">
+    <path d="M140 180H213" marker-end="url(#a)"/>
+    <path d="M385 165H470V75H558" marker-end="url(#a)"/>
+    <path d="M385 185H558" marker-end="url(#a)"/>
+    <path d="M385 205H470V285H558" marker-end="url(#a)"/>
+    <g stroke-dasharray="6 4">
+      <path d="M300 380V232" marker-end="url(#a)"/>
+      <path d="M385 398H500V340H558" marker-end="url(#a)"/>
+      <path d="M560 415H387" marker-end="url(#a)"/>
+    </g>
+  </g>
+</svg>

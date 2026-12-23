@@ -1,0 +1,24 @@
+{
+  "gpus": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "ports": [
+    9000,
+    9099
+  ],
+  "compose_files": {
+    "chat-large": "/srv/models/chat-large/compose.yaml"
+  },
+  "route_dir": "/etc/traefik/routes",
+  "domain": "models.internal",
+  "routes": [
+    "chat-large"
+  ],
+  "backends": [
+    "gpu-a.internal",
+    "gpu-b.internal"
+  ]
+}

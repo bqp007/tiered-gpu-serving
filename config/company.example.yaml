@@ -1,0 +1,42 @@
+# Company settings. Copy to company.yaml. All values here are examples.
+
+prometheus:
+  url: http://prometheus.internal:9090
+  deployment_label: model_name  # the label that holds the deployment's name (vLLM: --served-model-name)
+  machine_label: Hostname       # labels of the DCGM exporter; its values are the machine names used here
+  gpu_label: gpu
+  queries:  # PromQL: change these when your exporters name things differently
+    requests_per_second: sum by (model_name) (rate(vllm:request_success_total[1m]))
+    requests_in_progress: sum by (model_name) (vllm:num_requests_running + vllm:num_requests_waiting)
+    gpu_utilization: avg by (Hostname, gpu) (DCGM_FI_DEV_GPU_UTIL) / 100
+    gpu_memory_used_gb: avg by (Hostname, gpu) (DCGM_FI_DEV_FB_USED) / 1024
+
+router:
+  domain: models.internal  # clients call http://<deployment>.models.internal/v1/...
+  instances:
+    - {address: router-1.internal, api_url: "http://router-1.internal:8080"}
+    - {address: router-2.internal, api_url: "http://router-2.internal:8080"}
+
+gpu_types:
+  H100-80GB:
+    memory_gb: 80
+    slices: [{profile: 1g.10gb, memory_gb: 10}, {profile: 2g.20gb, memory_gb: 20}, {profile: 3g.40gb, memory_gb: 40}]
+  A100-80GB:
+    memory_gb: 80
+    slices: [{profile: 1g.10gb, memory_gb: 10}, {profile: 2g.20gb, memory_gb: 20}, {profile: 3g.40gb, memory_gb: 40}]
+
+machines:
+  gpu-a: {address: gpu-a.internal, gpu_type: H100-80GB, gpus: 4, scaler_gpus: [0, 1, 2, 3]}
+  gpu-b: {address: gpu-b.internal, gpu_type: H100-80GB, gpus: 4, scaler_gpus: [0, 1, 2, 3]}
+  gpu-c: {address: gpu-c.internal, gpu_type: A100-80GB, gpus: 8}  # no scaler_gpus: the scaler never touches it
+
+placement:
+  wake_estimates:  # used until a wake time is measured on your GPUs
+    - {weights_gb_up_to: 2, seconds: 0.3}
+    - {weights_gb_up_to: 10, seconds: 1}
+    - {weights_gb_up_to: 40, seconds: 6}
+
+scaler:
+  mode: dry_run  # pause: the kill switch; dry_run: log only; act: start and stop copies
+  headroom_scope: no-outage
+  deployments: [chat-large]

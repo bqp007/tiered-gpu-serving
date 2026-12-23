@@ -1,0 +1,12 @@
+# Sleep groups (Part 2). Copy to groups.yaml. All values here are examples.
+
+groups:
+  - name: small-models
+    machine: gpu-c
+    gpu: 3
+    ram_gb: 96
+    port: 8100
+    image: sleep-group:v1
+    member_cap_gb:  # GPU memory of each member while awake: weights plus the KV cache it needs
+      search-rerank: 4
+      chat-small: 16
