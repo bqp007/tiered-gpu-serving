@@ -1,0 +1,198 @@
+{
+ "chat-600m": {
+  "model": "Qwen/Qwen3-0.6B",
+  "weights_gb": 1.5,
+  "cap_gb": 6,
+  "gpu": "GPU 0: NVIDIA H100 80GB HBM3",
+  "vllm": "0.35.0",
+  "cpus": 28,
+  "ram_gb": 1100,
+  "start_s": 60.7,
+  "awake": {
+   "gpu_gb": 4.67,
+   "ram_gb": 8.26,
+   "first": { "p50": 0.0124, "p95": 0.0162, "p99": 0.0162, "count": 20 }
+  },
+  "cycles": [
+   { "sleep_s": 0.379, "asleep_gpu_gb": 1.27, "asleep_ram_gb": 10.23, "wake_s": 0.251, "first_after_wake_s": 0.014, "same_answer": true },
+   { "sleep_s": 0.057, "asleep_gpu_gb": 1.27, "asleep_ram_gb": 10.23, "wake_s": 0.127, "first_after_wake_s": 0.013, "same_answer": true },
+   { "sleep_s": 0.123, "asleep_gpu_gb": 1.27, "asleep_ram_gb": 10.23, "wake_s": 0.063, "first_after_wake_s": 0.013, "same_answer": true },
+   { "sleep_s": 0.096, "asleep_gpu_gb": 1.27, "asleep_ram_gb": 10.23, "wake_s": 0.076, "first_after_wake_s": 0.012, "same_answer": true },
+   { "sleep_s": 0.071, "asleep_gpu_gb": 1.27, "asleep_ram_gb": 10.23, "wake_s": 0.054, "first_after_wake_s": 0.014, "same_answer": true },
+   { "sleep_s": 0.082, "asleep_gpu_gb": 1.27, "asleep_ram_gb": 10.21, "wake_s": 0.083, "first_after_wake_s": 0.015, "same_answer": true }
+  ],
+  "speed": [
+   {
+    "workers": 1,
+    "rps": 6.36,
+    "tokens_per_s": 634,
+    "first": { "p50": 0.0116, "p95": 0.0138, "p99": 0.022, "count": 77 },
+    "total": { "p50": 0.1561, "p95": 0.1643, "p99": 0.1677, "count": 77 },
+    "errors": 0
+   },
+   {
+    "workers": 8,
+    "rps": 42.27,
+    "tokens_per_s": 4227,
+    "first": { "p50": 0.027, "p95": 0.0303, "p99": 0.0376, "count": 512 },
+    "total": { "p50": 0.1884, "p95": 0.196, "p99": 0.2152, "count": 512 },
+    "errors": 0
+   },
+   {
+    "workers": 32,
+    "rps": 91.32,
+    "tokens_per_s": 8935,
+    "first": { "p50": 0.0374, "p95": 0.2389, "p99": 0.2648, "count": 1123 },
+    "total": { "p50": 0.3207, "p95": 0.5115, "p99": 0.5465, "count": 1123 },
+    "errors": 0
+   }
+  ]
+ },
+ "chat-4b": {
+  "model": "Qwen/Qwen3-4B-Instruct-2507",
+  "weights_gb": 8.0,
+  "cap_gb": 18,
+  "gpu": "GPU 0: NVIDIA H100 80GB HBM3",
+  "vllm": "0.35.0",
+  "cpus": 28,
+  "ram_gb": 1100,
+  "start_s": 59.7,
+  "awake": {
+   "gpu_gb": 16.69,
+   "ram_gb": 8.39,
+   "first": { "p50": 0.0121, "p95": 0.0137, "p99": 0.0137, "count": 20 }
+  },
+  "cycles": [
+   { "sleep_s": 1.69, "asleep_gpu_gb": 1.53, "asleep_ram_gb": 17.29, "wake_s": 0.265, "first_after_wake_s": 0.016, "same_answer": true },
+   { "sleep_s": 0.278, "asleep_gpu_gb": 1.53, "asleep_ram_gb": 17.27, "wake_s": 0.269, "first_after_wake_s": 0.016, "same_answer": true },
+   { "sleep_s": 0.194, "asleep_gpu_gb": 1.53, "asleep_ram_gb": 17.28, "wake_s": 0.226, "first_after_wake_s": 0.017, "same_answer": true },
+   { "sleep_s": 0.291, "asleep_gpu_gb": 1.53, "asleep_ram_gb": 17.29, "wake_s": 0.366, "first_after_wake_s": 0.026, "same_answer": true },
+   { "sleep_s": 0.251, "asleep_gpu_gb": 1.53, "asleep_ram_gb": 17.29, "wake_s": 0.368, "first_after_wake_s": 0.016, "same_answer": true },
+   { "sleep_s": 0.25, "asleep_gpu_gb": 1.53, "asleep_ram_gb": 17.29, "wake_s": 0.481, "first_after_wake_s": 0.02, "same_answer": true }
+  ],
+  "speed": [
+   {
+    "workers": 1,
+    "rps": 2.37,
+    "tokens_per_s": 237,
+    "first": { "p50": 0.0143, "p95": 0.0153, "p99": 0.0154, "count": 29 },
+    "total": { "p50": 0.4208, "p95": 0.4224, "p99": 0.452, "count": 29 },
+    "errors": 0
+   },
+   {
+    "workers": 8,
+    "rps": 16.71,
+    "tokens_per_s": 1671,
+    "first": { "p50": 0.0474, "p95": 0.053, "p99": 0.0638, "count": 208 },
+    "total": { "p50": 0.4778, "p95": 0.4846, "p99": 0.4933, "count": 208 },
+    "errors": 0
+   },
+   {
+    "workers": 32,
+    "rps": 47.25,
+    "tokens_per_s": 4725,
+    "first": { "p50": 0.0917, "p95": 0.2046, "p99": 0.2143, "count": 576 },
+    "total": { "p50": 0.6722, "p95": 0.7261, "p99": 0.7336, "count": 576 },
+    "errors": 0
+   }
+  ]
+ },
+ "chat-26b": {
+  "model": "RedHatAI/gemma-4-26B-A4B-it-FP8-Dynamic",
+  "weights_gb": 28.6,
+  "cap_gb": 38,
+  "gpu": "GPU 0: NVIDIA H100 80GB HBM3",
+  "vllm": "0.35.0",
+  "cpus": 28,
+  "ram_gb": 1100,
+  "start_s": 152.9,
+  "awake": {
+   "gpu_gb": 34.87,
+   "ram_gb": 11.16,
+   "first": { "p50": 0.0171, "p95": 0.0192, "p99": 0.0192, "count": 20 }
+  },
+  "cycles": [
+   { "sleep_s": 4.973, "asleep_gpu_gb": 1.58, "asleep_ram_gb": 40.25, "wake_s": 0.704, "first_after_wake_s": 0.019, "same_answer": true },
+   { "sleep_s": 0.861, "asleep_gpu_gb": 1.58, "asleep_ram_gb": 40.25, "wake_s": 0.701, "first_after_wake_s": 0.025, "same_answer": true },
+   { "sleep_s": 0.678, "asleep_gpu_gb": 1.58, "asleep_ram_gb": 40.25, "wake_s": 0.731, "first_after_wake_s": 0.02, "same_answer": true },
+   { "sleep_s": 0.663, "asleep_gpu_gb": 1.58, "asleep_ram_gb": 40.25, "wake_s": 0.69, "first_after_wake_s": 0.02, "same_answer": true },
+   { "sleep_s": 0.927, "asleep_gpu_gb": 1.58, "asleep_ram_gb": 40.25, "wake_s": 0.776, "first_after_wake_s": 0.019, "same_answer": true },
+   { "sleep_s": 0.719, "asleep_gpu_gb": 1.58, "asleep_ram_gb": 40.25, "wake_s": 0.652, "first_after_wake_s": 0.02, "same_answer": true }
+  ],
+  "speed": [
+   {
+    "workers": 1,
+    "rps": 2.12,
+    "tokens_per_s": 212,
+    "first": { "p50": 0.0193, "p95": 0.02, "p99": 0.0202, "count": 26 },
+    "total": { "p50": 0.4716, "p95": 0.4725, "p99": 0.4725, "count": 26 },
+    "errors": 0
+   },
+   {
+    "workers": 8,
+    "rps": 12.53,
+    "tokens_per_s": 1253,
+    "first": { "p50": 0.0573, "p95": 0.0618, "p99": 0.069, "count": 152 },
+    "total": { "p50": 0.6359, "p95": 0.6636, "p99": 0.6643, "count": 152 },
+    "errors": 0
+   },
+   {
+    "workers": 32,
+    "rps": 30.84,
+    "tokens_per_s": 3084,
+    "first": { "p50": 0.1486, "p95": 0.208, "p99": 0.2116, "count": 385 },
+    "total": { "p50": 1.0032, "p95": 1.0248, "p99": 1.0587, "count": 385 },
+    "errors": 0
+   }
+  ]
+ },
+ "chat-35b": {
+  "model": "Qwen/Qwen3.6-35B-A3B-FP8",
+  "weights_gb": 37.5,
+  "cap_gb": 48,
+  "gpu": "GPU 0: NVIDIA H100 80GB HBM3",
+  "vllm": "0.35.0",
+  "cpus": 28,
+  "ram_gb": 1100,
+  "start_s": 374.0,
+  "awake": {
+   "gpu_gb": 47.33,
+   "ram_gb": 10.24,
+   "first": { "p50": 0.0214, "p95": 0.0231, "p99": 0.0231, "count": 20 }
+  },
+  "cycles": [
+   { "sleep_s": 7.277, "asleep_gpu_gb": 2.12, "asleep_ram_gb": 47.25, "wake_s": 0.991, "first_after_wake_s": 0.026, "same_answer": true },
+   { "sleep_s": 0.973, "asleep_gpu_gb": 2.12, "asleep_ram_gb": 47.23, "wake_s": 0.981, "first_after_wake_s": 0.024, "same_answer": true },
+   { "sleep_s": 0.879, "asleep_gpu_gb": 2.12, "asleep_ram_gb": 47.25, "wake_s": 0.855, "first_after_wake_s": 0.023, "same_answer": true },
+   { "sleep_s": 0.886, "asleep_gpu_gb": 2.12, "asleep_ram_gb": 47.23, "wake_s": 0.923, "first_after_wake_s": 0.024, "same_answer": true },
+   { "sleep_s": 0.961, "asleep_gpu_gb": 2.12, "asleep_ram_gb": 47.25, "wake_s": 0.922, "first_after_wake_s": 0.024, "same_answer": true },
+   { "sleep_s": 0.895, "asleep_gpu_gb": 2.12, "asleep_ram_gb": 47.23, "wake_s": 0.8, "first_after_wake_s": 0.022, "same_answer": true }
+  ],
+  "speed": [
+   {
+    "workers": 1,
+    "rps": 2.91,
+    "tokens_per_s": 291,
+    "first": { "p50": 0.0209, "p95": 0.0223, "p99": 0.0223, "count": 35 },
+    "total": { "p50": 0.3434, "p95": 0.3441, "p99": 0.346, "count": 35 },
+    "errors": 0
+   },
+   {
+    "workers": 8,
+    "rps": 12.15,
+    "tokens_per_s": 1215,
+    "first": { "p50": 0.1076, "p95": 0.76, "p99": 0.7624, "count": 152 },
+    "total": { "p50": 0.6263, "p95": 1.2703, "p99": 1.2755, "count": 152 },
+    "errors": 0
+   },
+   {
+    "workers": 32,
+    "rps": 29.96,
+    "tokens_per_s": 2996,
+    "first": { "p50": 0.2714, "p95": 0.3042, "p99": 0.3118, "count": 384 },
+    "total": { "p50": 1.0683, "p95": 1.1291, "p99": 1.2117, "count": 384 },
+    "errors": 0
+   }
+  ]
+ }
+}

@@ -1,13 +1,18 @@
 # The whole design on one computer, without a GPU: docker compose -f lab/compose.yaml up --build
-# The scaler, tgs-machine, Traefik, keepalived, llama-swap, Prometheus and Grafana are the real ones.
-# GPU machines are containers with their own Docker. Only vLLM, nvidia-smi and the DCGM exporter are stand-ins.
+# `tgs`, tgs-machine, tgs-gpu, Traefik, keepalived, Prometheus and Grafana are the real ones, with the files that
+# `tgs files` writes. GPU machines are containers with their own Docker. Only vLLM, nvidia-smi and the DCGM exporter are
+# stand-ins.
 name: tgs-lab
 
 x-machine: &machine
-  build: {context: .., dockerfile: lab/machine/Dockerfile}
+  build:
+    context: ..
+    dockerfile: lab/machine/Dockerfile
+    additional_contexts: {tgs-gpu: "service:tgs-gpu"}
   image: tgs-lab-machine
   privileged: true
   depends_on: {setup: {condition: service_completed_successfully}}
+  networks: [fleet]
 
 x-router: &router
   image: ${TRAEFIK_IMAGE:-traefik:v3.8.3}
@@ -16,81 +21,76 @@ x-router: &router
 
 services:
   setup:
-    build: {context: .., dockerfile: scaler/Dockerfile}
-    image: tiered-gpu-serving:v1
+    build: {context: .., dockerfile: control/Dockerfile}
+    image: tgs:v1
     entrypoint: [sh, /lab/setup.sh]
     volumes:
       - .:/lab:ro
-      - ../router:/repo/router:ro
+      - ../machines/router:/repo/router:ro
       - ./state:/state
-      - {type: volume, source: setup, target: /setup}
-      - {type: volume, source: ssh, target: /ssh}
-      - {type: volume, source: groups, target: /groups}
-      - {type: volume, source: routes-1, target: /routes-1}
-      - {type: volume, source: routes-2, target: /routes-2}
+      - setup:/setup
+      - ssh:/ssh
 
-  gpu-a: &gpu
+  # /files is the machine's folder of `tgs files`. FAKE_: how long the stand-in for vLLM takes to start, and to answer.
+  # Files in lab/state/<machine> cause faults.
+  gpu-a:
     <<: *machine
     hostname: gpu-a
-    environment: {ROLE: gpu}
-    volumes: [setup:/setup:ro, ./state:/state, ./state/models:/srv/models:ro, /var/lib/docker]
-    networks: [fleet]
+    environment: {ROLE: gpu, FAKE_START_S: "15", FAKE_HOLD_S: "2"}
+    volumes: ["./state/files/gpu-a:/files:ro", "./state/gpu-a:/srv/hf-cache", "setup:/setup:ro", /var/lib/docker]
   gpu-b:
-    <<: *gpu
+    <<: *machine
     hostname: gpu-b
-
-  gpu-c:  # the sleep group, as its generated compose file starts it, without the GPU
+    environment: {ROLE: gpu, FAKE_START_S: "15", FAKE_HOLD_S: "2"}
+    volumes: ["./state/files/gpu-b:/files:ro", "./state/gpu-b:/srv/hf-cache", "setup:/setup:ro", /var/lib/docker]
+  gpu-c:
+    <<: *machine
+    hostname: gpu-c
+    environment: {ROLE: gpu, FAKE_START_S: "3", FAKE_HOLD_S: "0.5"}
+    volumes: ["./state/files/gpu-c:/files:ro", "./state/gpu-c:/srv/hf-cache", "setup:/setup:ro", /var/lib/docker]
+  gpu-d:
+    <<: *machine
+    hostname: gpu-d
+    environment: {ROLE: gpu, FAKE_START_S: "3", FAKE_HOLD_S: "0.5"}
+    volumes: ["./state/files/gpu-d:/files:ro", "./state/gpu-d:/srv/hf-cache", "setup:/setup:ro", /var/lib/docker]
+  tgs-gpu:  # only builds the image, with the stand-in for vLLM
     build:
-      context: ../sleep-group
+      context: ../machines/gpu
       args: {VLLM_IMAGE: tgs-lab-vllm}
       additional_contexts: {tgs-lab-vllm: "service:vllm"}
-    image: sleep-group:lab
-    init: true
-    restart: unless-stopped
-    tmpfs: [/run/members]
-    environment: {VLLM_SERVER_DEV_MODE: "1", FAKE_VLLM_DIR: /state, FAKE_HOLD_S: "1", FAKE_START_S: "3"}
-    volumes:
-      - {type: volume, source: groups, target: /etc/llama-swap, read_only: true, volume: {subpath: small-models/machine}}
-      - ./state:/state
-    depends_on: {setup: {condition: service_completed_successfully}}
-    networks: [fleet]
-  gpu-c-exporter:
-    image: tgs-lab-vllm
-    entrypoint: [python3, /lab/machine/gpu_exporter.py]
-    environment: {MACHINE: gpu-c, GROUP: "8001:30 8002:30 8003:40"}
-    volumes: [.:/lab:ro]
-    network_mode: service:gpu-c
-  vllm:  # only builds the stand-in image
-    build: {context: .., dockerfile: lab/machine/Dockerfile, target: vllm}
+    image: tgs-lab-gpu
+    entrypoint: ["true"]
+  vllm:  # only builds the stand-in
+    build: {dockerfile_inline: "FROM python:3.13-slim\nCOPY vllm /usr/local/bin/vllm\n"}
     image: tgs-lab-vllm
     entrypoint: ["true"]
 
-  router-1: &router-machine
+  router-1:
     <<: *machine
     hostname: router-1
     environment: {ROLE: router}
-    volumes: [setup:/setup:ro, routes-1:/etc/traefik/routes]
-    networks: [fleet]
+    volumes: ["./state/files/router-1:/files:ro", "routes-1:/etc/tiered-gpu-serving/routes", "setup:/setup:ro"]
   router-2:
-    <<: *router-machine
+    <<: *machine
     hostname: router-2
-    volumes: [setup:/setup:ro, routes-2:/etc/traefik/routes]
+    environment: {ROLE: router}
+    volumes: ["./state/files/router-2:/files:ro", "routes-2:/etc/tiered-gpu-serving/routes", "setup:/setup:ro"]
   traefik-1:
     <<: *router
     network_mode: service:router-1
-    volumes: [../router/traefik.yaml:/etc/traefik/traefik.yaml:ro, routes-1:/etc/traefik/routes:ro]
+    volumes: ["../machines/router/traefik.yaml:/etc/traefik/traefik.yaml:ro", "routes-1:/etc/traefik/routes:ro"]
   traefik-2:
     <<: *router
     network_mode: service:router-2
-    volumes: [../router/traefik.yaml:/etc/traefik/traefik.yaml:ro, routes-2:/etc/traefik/routes:ro]
+    volumes: ["../machines/router/traefik.yaml:/etc/traefik/traefik.yaml:ro", "routes-2:/etc/traefik/routes:ro"]
 
   scaler:
-    image: tiered-gpu-serving:v1
+    image: tgs:v1
     command: [scaler, run]
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
-    volumes: [./state/config:/srv/config:ro, ssh:/root/.ssh:ro, actions:/var/lib/tiered-gpu-serving]
+    volumes: [./state/config:/srv/config:ro, ssh:/root/.ssh:ro]
     depends_on: {setup: {condition: service_completed_successfully}}
     networks: [fleet]
 
@@ -104,18 +104,18 @@ services:
     environment: {GF_SECURITY_ADMIN_PASSWORD: lab, GF_ANALYTICS_REPORTING_ENABLED: "false"}
     volumes:
       - ./grafana:/etc/grafana/provisioning:ro
-      - ../monitoring/dashboard.json:/dashboards/dashboard.json:ro
+      - ../machines/monitoring/dashboard.json:/dashboards/dashboard.json:ro
     ports: ["${GRAFANA_PORT:-3000}:3000"]
     networks: [fleet]
 
   client:
-    image: tiered-gpu-serving:v1
+    image: tgs:v1
     entrypoint: [python3, /lab/client.py]
     volumes: [.:/lab:ro, ./state:/state]
     depends_on: {setup: {condition: service_completed_successfully}}
     networks: [fleet]
 
-volumes: {setup: , ssh: , groups: , routes-1: , routes-2: , actions: }
+volumes: {setup: , ssh: , routes-1: , routes-2: }
 
 networks:
   fleet: {ipam: {config: [{subnet: 10.77.0.0/24, ip_range: 10.77.0.0/26}]}}

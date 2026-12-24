@@ -1,0 +1,30 @@
+{
+ "vllm": "0.35.0",
+ "cases": {
+  "chat-4b: 8 answers, no pause, run twice": {"identical": 6, "answers": 8, "tokens": [300], "longest_gap_s": 0.03, "errors": []},
+  "chat-4b: 8 answers, one pause of 4 s": {"identical": 0, "answers": 8, "tokens": [300], "longest_gap_s": 5.94, "errors": [], "pauses": [{"sleep_s": 1.489, "gpu_gb": 0.56, "wake_s": 0.358}]},
+  "chat-4b: 1 answer, no pause, run twice": {"identical": 1, "answers": 1, "tokens": [300], "longest_gap_s": 0.03, "errors": []},
+  "chat-4b: 1 answer, three pauses of 1 s": {"identical": 0, "answers": 1, "tokens": [300], "longest_gap_s": 1.91, "errors": [], "pauses": [{"sleep_s": 0.419, "gpu_gb": 0.56, "wake_s": 0.357}, {"sleep_s": 0.398, "gpu_gb": 0.56, "wake_s": 0.356}, {"sleep_s": 0.409, "gpu_gb": 0.56, "wake_s": 0.355}]},
+  "chat-4b: 3 answers in a JSON schema, one pause of 1 s": {"identical": 3, "answers": 3, "tokens": [301], "longest_gap_s": 1.81, "errors": [], "valid": [true, true, true]},
+  "chat-4b: a client leaves and one arrives in the pause": {"answers": 6, "tokens": [50, 300], "longest_gap_s": 2.84, "errors": [], "late_answered_before_wake": false, "sleep_s": 0.395, "gpu_gb": 0.56, "wake_s": 0.355},
+  "chat-2b: 8 answers, no pause, run twice": {"identical": 4, "answers": 8, "tokens": [300], "longest_gap_s": 0.03, "errors": []},
+  "chat-2b: 8 answers, one pause of 4 s": {"identical": 0, "answers": 8, "tokens": [300], "longest_gap_s": 5.14, "errors": [], "pauses": [{"sleep_s": 0.871, "gpu_gb": 0.98, "wake_s": 0.21}]},
+  "chat-2b: 1 answer, no pause, run twice": {"identical": 1, "answers": 1, "tokens": [300], "longest_gap_s": 0.01, "errors": []},
+  "chat-2b: 1 answer, three pauses of 1 s": {"identical": 0, "answers": 1, "tokens": [300], "longest_gap_s": 1.64, "errors": [], "pauses": [{"sleep_s": 0.229, "gpu_gb": 0.98, "wake_s": 0.213}, {"sleep_s": 0.229, "gpu_gb": 0.98, "wake_s": 0.218}, {"sleep_s": 0.238, "gpu_gb": 0.98, "wake_s": 0.209}]},
+  "chat-2b: 3 answers in a JSON schema, one pause of 1 s": {"identical": 0, "answers": 3, "tokens": [254], "longest_gap_s": 1.49, "errors": [], "valid": [true, true, true]},
+  "chat-2b: a client leaves and one arrives in the pause": {"answers": 6, "tokens": [50, 300], "longest_gap_s": 2.49, "errors": [], "late_answered_before_wake": false, "sleep_s": 0.233, "gpu_gb": 0.98, "wake_s": 0.205}
+ },
+ "embedding": {"requests": 200, "done_before_pause": 10, "largest_difference": 0.0019, "sleep_s": 0.283, "gpu_gb": 1.59, "wake_s": 0.066},
+ "turns": {
+  "turns": [
+   {"to": "chat-2b", "sleep_s": 0.385, "wake_s": 0.275},
+   {"to": "chat-4b", "sleep_s": 0.23, "wake_s": 0.397},
+   {"to": "chat-2b", "sleep_s": 0.403, "wake_s": 0.272},
+   {"to": "chat-4b", "sleep_s": 0.232, "wake_s": 0.396},
+   {"to": "chat-2b", "sleep_s": 0.456, "wake_s": 0.268},
+   {"to": "chat-4b", "sleep_s": 0.237, "wake_s": 0.398}
+  ],
+  "chat-4b": {"answers": 4, "tokens": [600], "longest_gap_s": 2.68, "errors": []},
+  "chat-2b": {"answers": 4, "tokens": [600], "longest_gap_s": 9.81, "errors": []}
+ }
+}

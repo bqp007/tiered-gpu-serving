@@ -17,8 +17,9 @@ router:
   instances:
     - {address: router-1.internal, api_url: "http://router-1.internal:8080"}
     - {address: router-2.internal, api_url: "http://router-2.internal:8080"}
+  # max_body_mb: 32  # largest request that can go to another copy: the router keeps it until the answer starts
 
-gpu_types:
+gpu_types:  # any names; `slices` only for a card with MIG that you cut
   H100-80GB:
     memory_gb: 80
     slices: [{profile: 1g.10gb, memory_gb: 10}, {profile: 2g.20gb, memory_gb: 20}, {profile: 3g.40gb, memory_gb: 40}]
@@ -26,18 +27,26 @@ gpu_types:
     memory_gb: 80
     slices: [{profile: 1g.10gb, memory_gb: 10}, {profile: 2g.20gb, memory_gb: 20}, {profile: 3g.40gb, memory_gb: 40}]
 
+# A GPU has one owner: dedicated copies, warm slices, one sleep group, or nobody here. `tgs` never touches the others.
 machines:
-  gpu-a: {address: gpu-a.internal, gpu_type: H100-80GB, gpus: 4, scaler_gpus: [0, 1, 2, 3]}
-  gpu-b: {address: gpu-b.internal, gpu_type: H100-80GB, gpus: 4, scaler_gpus: [0, 1, 2, 3]}
-  gpu-c: {address: gpu-c.internal, gpu_type: A100-80GB, gpus: 8}  # no scaler_gpus: the scaler never touches it
+  gpu-a: {address: gpu-a.internal, gpu_type: H100-80GB, gpus: 4, dedicated_gpus: [0, 1, 2, 3]}
+  gpu-b: {address: gpu-b.internal, gpu_type: H100-80GB, gpus: 4, dedicated_gpus: [0, 1, 2, 3]}
+  gpu-c:
+    address: gpu-c.internal
+    gpu_type: A100-80GB
+    gpus: 8
+    dedicated_gpus: [4, 5]
+    warm_slices: {6: [1g.10gb, 2g.20gb, 3g.40gb]}  # GPU 6, in the order of `nvidia-smi -L`
+  gpu-d: {address: gpu-d.internal, gpu_type: A100-80GB, gpus: 8, dedicated_gpus: [4]}
 
-placement:
-  wake_estimates:  # until a wake time is measured on your GPUs. These: an A100, when another member must sleep first
-    - {weights_gb_up_to: 2, seconds: 1.5}
-    - {weights_gb_up_to: 10, seconds: 3}
-    - {weights_gb_up_to: 40, seconds: 5}
+sleep_groups:  # two on two machines hold each other's second copies: a failure then costs a wake, not a full start
+  small-1: {machine: gpu-c, gpu: 3, ram_gb: 96}
+  small-2: {machine: gpu-d, gpu: 0, ram_gb: 96}
+
+# image: tgs-gpu:v1            # these are the defaults
+# model_cache: /srv/hf-cache
+# first_port: 9000             # GPU 0 listens on 9000, GPU 3 on 9030, slice 1 of GPU 6 on 9061
 
 scaler:
   mode: dry_run  # pause: the kill switch; dry_run: log only; act: start and stop copies
   headroom_scope: no-outage
-  deployments: [chat-large]

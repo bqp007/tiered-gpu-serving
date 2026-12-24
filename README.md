@@ -4,21 +4,31 @@ This repository raises the utilization of GPUs that serve models for several tea
 whole GPUs for a peak that never comes. Here, each deployment (one team's one model) gets the smallest share of a GPU
 that still meets its latency target, and the GPUs that become free can do other work.
 
-There are four parts. Each one works alone, and a deployment joins a part only when its team agrees. Everything else
-keeps running as it does today.
+A deployment is in one of three tiers. Its record says which, and a change of tier is one edit and one command, without
+downtime.
 
-| Part | What it does | For | To leave it |
-| --- | --- | --- | --- |
-| [Sleep groups](sleep-group/README.md) | Several vLLM deployments share one GPU. The busy ones are awake, the others wait in system RAM and wake for their next request | Deployments that are idle at least half the time | Start a copy outside the group, point the copy list at it, then remove the deployment from the group |
-| [Warm slices](warm-slices/README.md) | A deployment gets a fixed part of a GPU (NVIDIA MIG) with its own memory and compute | Small models that must always answer at once | Start copies on whole GPUs, point the copy list at them, then stop the ones on the slices |
-| [Scaler](scaler/README.md) | Each minute, it starts and stops copies of a deployment between a floor and a ceiling | Deployments that fill whole GPUs and have peaks | Remove it from `scaler.deployments`. Its copies keep serving |
-| [Weekly report](#weekly-report) | It measures traffic and suggests a tier per deployment. It changes nothing | Finding out where to start | Stop running it |
+| Tier | What it gives | For |
+| --- | --- | --- |
+| [Sleep group](machines/gpu/README.md) | Several vLLM deployments share one GPU. Those in use are awake, the others wait in system RAM and wake for their next request. A second copy in another group answers when the first cannot | Deployments that are idle at least half the time |
+| [Warm slice](machines/gpu/slices/README.md) | A fixed part of a GPU (NVIDIA MIG) with its own memory and compute | Small models that must always answer at once |
+| Dedicated | Whole GPUs, a fixed number of copies or as many as the traffic needs | Everything else |
 
-![Clients send requests to Traefik, which passes each one to a sleep group, a warm slice or a dedicated copy. The scaler reads the load from Prometheus, starts and stops dedicated copies, and writes the copy list.](docs/overview.svg)
+![Clients send requests to Traefik, which passes each one to a sleep group, a warm slice or a dedicated copy. The scaler reads the load from Prometheus, starts and stops copies, and writes the routes.](docs/overview.svg)
 
-Clients call `http://<deployment>.<your domain>/v1/...` and send the deployment's name as `model`. Both stay the same
-when a deployment changes tier. The copy list tells Traefik where each deployment's copies are. The
-[router](router/README.md) is needed for sleep groups and for the scaler.
+Clients call `http://<deployment>.<your domain>/v1/...`, with the `model` name that they send today. Both stay the same
+when a deployment changes its tier.
+
+Every part is optional, and a deployment takes part only when its team agrees. A record without a tier is only measured.
+
+| Part | What it does | To leave it |
+| --- | --- | --- |
+| [Weekly report](control/README.md#the-weekly-report) | Measures traffic and suggests a tier per deployment. It changes nothing | Stop running it |
+| [Sleep groups](machines/gpu/README.md) and [warm slices](machines/gpu/slices/README.md) | As above | Change the tier in the record, then `tgs apply` |
+| [Scaler](control/README.md#the-scaler) | Each minute, follows the traffic with the number of copies, never above the forecast peak. Lends a free GPU to a sleep-group deployment that is too busy to share | Set `mode: pause`, or `copies` to a number |
+
+It is not tied to one GPU type: a type is a name and a memory size in the settings. Sleep groups run on any NVIDIA GPU
+that runs vLLM. Warm slices need a GPU with [MIG](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/supported-gpus.html).
+The tests so far ran on A10, A100 and H100.
 
 ## Try it without a GPU
 
@@ -29,97 +39,109 @@ docker compose -f lab/compose.yaml up --build -d
 ```
 
 Then open <http://localhost:3000/d/tiered-gpu-serving> (user `admin`, password `lab`), raise the traffic, and watch the
-scaler add copies. The same lab runs the failure scenarios of this repository.
+scaler add copies.
 
 ## Choose a tier
 
 Ask in this order:
 
-1. **Sleep group**, when all of these hold: it runs on vLLM, it may share GPU memory with other teams' models, it is
-   idle at least half the time, one copy serves its peak, it accepts the wait for a wake, and it accepts an outage until
-   its machine is back.
+1. **Sleep group**, when all of these hold: it runs on vLLM with one GPU per copy, it may share GPU memory with other
+   teams' models, it is idle at least half the time, its peak is below 70% of what one copy can serve, and it accepts a
+   short outage and the wait for a wake.
 2. **Warm slice**, when one copy fits one GPU and its weights fill at most half of a slice.
-3. **Dedicated** whole GPUs otherwise. Add the scaler when the number of copies should follow the traffic.
+3. **Dedicated** otherwise.
 
 ## What sharing costs
 
-Seven open models from 0.6 to 35 billion parameters shared one A100 with 80 GB as a sleep group. Their memory limits
-add up to 134 GB. The traffic is synthetic. [All results](benchmarks/README.md).
+Four open models from 0.6 to 4 billion parameters shared one A100 with 80 GB, in two sleep groups with half of the GPU
+each. A group has room for 32 GB of awake models, and the four need 43 GB. The traffic is synthetic.
+[All results](benchmarks/README.md).
 
-| | Light traffic, 25 minutes | Heavy traffic, 15 minutes |
-| --- | --- | --- |
-| Requests | 2,271, none failed | 3,866, none failed |
-| Requests that found their model awake | 92% | 64% |
-| Requests that waited 0.3 s or more for the first token | 12% | 52% |
-| First token, model awake (median) | 0.03 s | 0.06 s |
-| First token, model asleep (median) | 4.4 s | 3.3 s |
-| Longest wait for a first token | 9.4 s | 14.7 s |
-| Time in which the active models did not fit the GPU together | 2 minutes | 10 minutes |
+| 100 seconds each | Light traffic | Heavy traffic | Light, one group lost for 38 s | All four busy, one group lost |
+| --- | --- | --- | --- | --- |
+| Requests | 133 | 201 | 133 | 800 |
+| Refused or failed | 0 | 0 | 0 | 0 |
+| Wait for the first token: median | 0.02 s | 0.04 s | 0.02 s | 0.73 s |
+| 95th percentile | 0.04 s | 0.07 s | 0.05 s | 2.56 s |
+| Longest | 0.05 s | 0.90 s | 1.01 s | 3.64 s |
 
-Nearly all requests that find their model asleep come in the minutes of the last row. In the rest of the light run, 1%
-of the requests found their model asleep, and waited 3.2 s at most. So members that are busy at the same time must fit
-on the GPU together. A cold start of these models took 77 to 240 s on the same GPU.
+In the first three runs, three of the four models got requests, and only two requests had to wait for a wake. The last
+run is the hard case: every model got two requests per second, so busy models paused 90 times, and a running answer
+stopped for up to 3.2 s.
+
+| Fault, at two requests per second | Requests that failed | Longest wait | The copy answers again after |
+| --- | --- | --- | --- |
+| The server is killed | 0 of 95 | 0.2 s | 36 s |
+| Its engine process is killed | 0 of 104 | 1.5 s | 40 s |
+| Its engine freezes | 0 of 112 | 4.4 s | 41 s |
+
+A wake copies the weights from RAM to the GPU: 0.1 s for a model with 0.6 billion parameters, 1.7 s for one with 35
+billion, on an A100 with no other work. A cold start of these models took 77 to 249 s.
 
 ## Set it up
 
-![Four steps: look with the weekly report, one sleep group, warm slices, the scaler. Each needs only configuration, can be the last one, and can be undone.](docs/steps.svg)
+![Four steps: look with the weekly report, two sleep groups, warm slices, the scaler. Each needs only configuration, can be the last one, and can be undone.](docs/steps.svg)
 
 You need Python 3.11, Docker compose, and Prometheus with vLLM's metrics. The report also needs the NVIDIA DCGM
 exporter.
 
 ```sh
 pip install .
-for name in company deployments groups; do cp config/$name.example.yaml config/$name.yaml; done
-tgs check                      # "3 machines, 3 deployments, 1 sleep groups: settings are valid"
-tgs sleep-group small-models   # writes the files of the example group to out/
+for name in company deployments; do cp config/$name.example.yaml config/$name.yaml; done
+tgs check     # "4 machines, 4 deployments, 2 sleep groups: settings are valid"
+tgs files     # writes one folder for each machine to out/machines/
 ```
 
-| File | Content |
-| --- | --- |
-| [`company.yaml`](config/company.example.yaml) | Machines, GPU types, router, Prometheus and its queries, the scaler's rules |
-| [`deployments.yaml`](config/deployments.example.yaml) | One record per deployment |
-| [`groups.yaml`](config/groups.example.yaml) | The sleep groups |
+| File | Content | Whose |
+| --- | --- | --- |
+| [`company.yaml`](config/company.example.yaml) | Machines, GPU types, sleep groups, routers, Prometheus, the scaler's rules | The operators' |
+| [`deployments.yaml`](config/deployments.example.yaml) | One record per deployment | Each team's record |
 
-`tgs` refuses a file with an unknown field or a wrong value, and names it. Git ignores the three files.
+Git ignores your two files. Then follow the guides of the [machines](machines/README.md), and [control](control/README.md)
+for the scaler and the change of a tier.
 
 ### Connections, keys and ports
 
-![Clients reach the routers on port 80. The routers reach the copies and the sleep groups. The scaler reaches the machines by SSH with a key that can only run tgs-machine, and Prometheus with a token if it asks for one.](docs/connections.svg)
+![Clients reach the routers on port 80. The routers reach the copies on the GPU machines. The control machine reaches all machines by SSH with a key that can only run tgs-machine, and Prometheus with a token if it asks for one.](docs/connections.svg)
 
 | Question | Answer |
 | --- | --- |
-| Which credentials exist? | One SSH key for the scaler, limited to [five requests](machine-helper/README.md). One key per member of a sleep group, made by `tgs sleep-group`. Optional: a Prometheus token, `HF_TOKEN` for private models |
+| Which credentials exist? | One SSH key for `tgs`, limited to [five requests](machines/README.md#let-tgs-start-copies). One key per deployment in sleep groups, made by `tgs files`. Optional: a Prometheus token, `HF_TOKEN` for private models |
 | Who can reach Docker? | Root on each machine, as today. Nothing here uses the Docker socket over the network |
-| Do clients need a key? | No, unless [you want one](router/README.md#access) |
-| Does it fit our gateway, HTTPS, Prometheus and Grafana? | Yes: [router](router/README.md#access), [monitoring](monitoring/README.md). It brings a [Grafana dashboard](monitoring/dashboard.json) |
-| How do I find a missing port or permission before go-live? | `tgs check --connections` tries each connection and names what is missing |
-
-## Weekly report
-
-```sh
-tgs report    # writes out/report/report.md
-```
-
-The report shows the utilization of each GPU, the suggested tier of each deployment with the reason, and the GPU memory
-that the move would free. A deployment whose record lacks a field is listed with the missing field. For each sleep
-group, it counts the minutes in which the active members did not fit awake together. It only reads Prometheus, and no
-other part needs it.
+| Do clients need a key? | No, unless [you want one](machines/router/README.md#access) |
+| Does it fit our gateway, HTTPS, Prometheus and Grafana? | Yes: [router](machines/router/README.md#access), [monitoring](machines/monitoring/README.md). It brings a [Grafana dashboard](machines/monitoring/dashboard.json) |
+| How do I find a missing port or permission before go-live? | `tgs check --connections` tries the connections of the control machine, and those of the routers to the sleep groups, and names what is missing |
 
 ## How it is tested
 
 | Check | What is real in it | Time |
 | --- | --- | --- |
-| 148 fast tests | The rules, and every file and command that they produce | 6 s |
-| 14 tests with real tools | llama-swap, `member`, Traefik, processes and ports | 40 s side by side |
-| [23 lab scenarios](lab/README.md#the-scenarios) | Docker, SSH, sudo, two Traefik instances, Prometheus, Grafana, and faults on all of them | 75 minutes |
-| [GPU benchmark](benchmarks/README.md) | vLLM 0.35.0 with seven open models on an A100 and an H100 | 75 minutes for a group |
+| 186 fast tests | The rules, and every file and command that they produce | 12 s |
+| 29 tests with real programs | `tgs-gpu` with Go's race detector, Traefik, processes and ports | 3 minutes |
+| [29 lab scenarios](lab/README.md#the-scenarios) | Docker, SSH, sudo, two Traefik instances, Prometheus, Grafana, and faults on all of them | 1 h 45 min |
+| [GPU benchmark](benchmarks/README.md) | vLLM 0.35.0 with open models on A10, A100 and H100 | 5 to 50 minutes for each program |
 
-Not tested: warm slices on a real GPU, and the scaler with real models.
+Not tested: warm slices on a real GPU, the scaler with real models, and models above 4 billion parameters in a sleep
+group with the present rules.
 
-## Development
+## Work on it
+
+| Folder | Why it exists |
+| --- | --- |
+| `control/` | Runs once for all machines: the settings, the rules, and every file that a machine gets |
+| `machines/` | What is installed on each kind of machine |
+| `config/` | The files that an operator edits |
+| `lab/` | Shows and tests the whole system on one computer |
+| `benchmarks/` | Measures what only a real GPU can show |
+| `docs/` | The drawings of the guides |
 
 ```sh
-pip install -e . pytest
-pytest                                  # fast tests, and the Traefik tests when the traefik:v3.8.3 image is present
-TGS_BIN=<folder> pytest -m integration  # sleep groups: the folder has llama-swap and the built sleep-group/member.go
+pip install -e . --group dev
+./check.sh          # before a commit: linters, then all tests except the lab. Needs Go 1.26 and Docker
 ```
+
+A change keeps these rules:
+
+- A file, a setting or a test stays when you can say what breaks without it.
+- Each concept has one name, and each rule, path and setting one place.
+- A test names a failure that no other test catches. Tests are beside the code that they test.

@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""The only command that the SSH key of `tgs` may run on a GPU or router machine.
+
+It does nothing that machine.json does not name. Python 3.9 or newer, standard library only.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+FOLDER = Path("/etc/tiered-gpu-serving")  # `tgs files` writes what belongs here
+BUSY_MIB = 1024
+LABELS = ("tgs.deployment", "tgs.version", "tgs.devices", "tgs.port")
+
+
+class Refused(Exception):
+    """The message goes to `tgs`."""
+
+
+def main() -> int:
+    requests = {"config": _show, "list": _list, "start": _start, "stop": _stop, "route": _route}
+    folder = FOLDER
+    if os.geteuid() != 0:  # for tests; as root, only the root-owned folder counts
+        folder = Path(os.environ.get("TGS_FOLDER", FOLDER))
+    try:
+        words = shlex.split(os.environ.get("SSH_ORIGINAL_COMMAND", ""))
+        if not words or words[0] not in requests:
+            raise Refused(f"expected a request: {', '.join(requests)}")
+        config = json.loads((folder / "machine.json").read_text(encoding="utf-8"))
+        answer = requests[words[0]](config, words[1:], folder)
+    except (Refused, OSError, ValueError) as error:
+        print(f"tgs-machine: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps(answer))
+    return 0
+
+
+def _settings(config: dict[str, Any], *keys: str) -> list[Any]:
+    missing = [key for key in keys if key not in config]
+    if missing:
+        raise Refused(f"this machine is not set up for that request: machine.json has no {', '.join(missing)}")
+    return [config[key] for key in keys]
+
+
+def _arguments(args: list[str], usage: str) -> list[str]:
+    if len(args) != len(usage.split()) - 1:
+        raise Refused(f"usage: {usage}")
+    return args
+
+
+def _run(*args: str, **env: str) -> str:
+    done = subprocess.run(args, env={**os.environ, **env}, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise Refused(done.stderr.strip() or f"{' '.join(args)} ended with code {done.returncode}")
+    return done.stdout
+
+
+def _show(config: dict[str, Any], args: list[str], folder: Path) -> dict[str, Any]:
+    _arguments(args, "config")
+    files = config.get("compose_files", {})
+    return {**config, "versions": {name: _version(path) for name, path in files.items() if os.path.exists(path)}}
+
+
+# --- GPU machines -----------------------------------------------------------
+
+
+def _list(config: dict[str, Any], args: list[str], folder: Path) -> dict[str, Any]:
+    [files] = _settings(config, "compose_files")
+    _arguments(args, "list")
+    ids = _run("docker", "ps", "-aq", "--filter", "label=tgs.deployment").split()
+    containers = json.loads(_run("docker", "inspect", *ids)) if ids else []
+    used = _run("nvidia-smi", "--query-gpu=index,memory.used", "--format=csv,noheader,nounits")
+    memory = [line.split(",") for line in used.splitlines()]
+    return {
+        "copies": [_copy(c, files) for c in containers if all(label in c["Config"]["Labels"] for label in LABELS)],
+        "busy": [gpu.strip() for gpu, mib in memory if float(mib) > BUSY_MIB],  # also by programs of others
+    }
+
+
+def _copy(container: dict[str, Any], files: dict[str, str]) -> dict[str, Any]:
+    deployment, version, devices, port = (container["Config"]["Labels"][label] for label in LABELS)
+    file = files.get(deployment)
+    return {
+        "deployment": deployment,
+        "current": file is None or os.path.exists(file) and version == _version(file),
+        "devices": devices.split(","),
+        "port": int(port),
+        "state": "running" if container["State"]["Running"] else "stopped",
+        "started_at": container["State"]["StartedAt"],
+    }
+
+
+def _version(compose_file: str) -> str:
+    """Changes with every change of the file. `tgs` then replaces the copies, one at a time."""
+    return hashlib.sha256(Path(compose_file).read_bytes()).hexdigest()[:12]
+
+
+def _start(config: dict[str, Any], args: list[str], folder: Path) -> dict[str, Any]:
+    deployment, devices = _arguments(args, "start <deployment> <device,device>")
+    wanted = devices.split(",")
+    _allowed(config, deployment, wanted)
+    for copy in _list(config, [], folder)["copies"]:  # `tgs apply` and the scaler may want the same GPU
+        if set(copy["devices"]) & set(wanted):
+            raise Refused(f"{devices} is taken by a copy of {copy['deployment']}")
+    _compose(config, deployment, wanted, "up", "-d")
+    return {}
+
+
+def _stop(config: dict[str, Any], args: list[str], folder: Path) -> dict[str, Any]:
+    deployment, device = _arguments(args, "stop <deployment> <first-device>")
+    log = _compose(config, deployment, [device], "logs", "--no-log-prefix", "--tail", "20")
+    # A new file may name its service differently.
+    _compose(config, deployment, [device], "down", "--remove-orphans")
+    return {"log": log}
+
+
+def _allowed(config: dict[str, Any], deployment: str, devices: list[str]) -> list[Any]:
+    ports, files = _settings(config, "devices", "compose_files")
+    if deployment not in files:
+        raise Refused(f"unknown deployment {deployment!r}; machine.json has {sorted(files)}")
+    if len(set(devices)) < len(devices) or not set(devices) <= set(ports):
+        raise Refused(f"devices must be different ones of {sorted(ports)}, not {','.join(devices)!r}")
+    return [ports, files]
+
+
+def _compose(config: dict[str, Any], deployment: str, devices: list[str], *command: str) -> str:
+    """The first device names a copy and sets its port: a device never has two copies."""
+    ports, files = _allowed(config, deployment, devices)
+    variables = {
+        "TGS_DEPLOYMENT": deployment,
+        "TGS_VERSION": _version(files[deployment]),
+        "TGS_DEVICES": ",".join(devices),
+        "TGS_PORT": str(ports[devices[0]]),
+    }
+    project = f"tgs-{deployment}-{devices[0].replace(':', '-')}"
+    return _run("docker", "compose", "-p", project, "-f", files[deployment], *command, **variables)
+
+
+# --- Router machines --------------------------------------------------------
+
+
+def _route(config: dict[str, Any], args: list[str], folder: Path) -> dict[str, Any]:
+    """Fill in the servers and the limit of the Traefik file that machine.json has for the deployment."""
+    routes, backends = _settings(config, "routes", "backends")
+    if len(args) < 2:
+        raise Refused("usage: route <deployment> <limit> [<url> ...]")
+    deployment, limit, urls = args[0], args[1], args[2:]
+    if deployment not in routes:
+        raise Refused(f"{deployment!r} may not have a route here; machine.json has {sorted(routes)}")
+    if not re.fullmatch(r"[1-9][0-9]{0,5}", limit):
+        raise Refused(f"the limit must be a number above 0, not {limit!r}")
+    for url in urls:
+        match = re.fullmatch(r"http://([A-Za-z0-9.-]+):[0-9]{1,5}", url)
+        if match is None or match[1] not in backends:
+            raise Refused(f"{url!r} is not on an allowed machine; machine.json has {sorted(backends)}")
+    http = routes[deployment]["http"]
+    http["services"][f"{deployment}-copies"]["loadBalancer"]["servers"] = [{"url": url} for url in urls]
+    http["middlewares"][f"{deployment}-limit"]["inFlightReq"]["amount"] = int(limit)
+    # In one step, so that Traefik never reads half a file. JSON is valid YAML.
+    descriptor, temporary = tempfile.mkstemp(dir=folder / "routes")
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        json.dump(routes[deployment], stream, indent=2)
+    path = folder / "routes" / f"{deployment}.copies.yaml"
+    os.replace(temporary, path)
+    return {"written": str(path)}
+
+
+if __name__ == "__main__":
+    sys.exit(main())

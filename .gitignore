@@ -5,7 +5,7 @@ __pycache__/
 /out/
 /config/company.yaml
 /config/deployments.yaml
-/config/groups.yaml
 /.ruff_cache/
 /lab/state/
-/scaler/ssh/
+/control/ssh/
+/.hypothesis/

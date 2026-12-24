@@ -1,0 +1,29 @@
+# What Prometheus reads. Add these jobs to its scrape_configs. All addresses are examples.
+scrape_configs:
+  # vLLM's metrics and those of tgs-gpu. One target per GPU or slice that `tgs` may use and per sleep group, on
+  # first_port + 10 x GPU + slice. A port without a copy is "down".
+  - job_name: copies
+    static_configs:
+      - targets:
+          - gpu-a.internal:9000  # GPU 0
+          - gpu-a.internal:9010  # GPU 1
+          - gpu-a.internal:9020
+          - gpu-a.internal:9030
+          - gpu-b.internal:9000
+          - gpu-b.internal:9010
+          - gpu-b.internal:9020
+          - gpu-b.internal:9030
+          - gpu-c.internal:9030  # the sleep group on GPU 3
+          - gpu-c.internal:9040
+          - gpu-c.internal:9050
+          - gpu-c.internal:9060  # slice 0 of GPU 6
+          - gpu-c.internal:9061  # slice 1
+          - gpu-c.internal:9062
+          - gpu-d.internal:9000  # the sleep group on GPU 0
+          - gpu-d.internal:9040
+
+  - job_name: gpus  # NVIDIA's DCGM exporter
+    static_configs: [{targets: ["gpu-a.internal:9400", "gpu-b.internal:9400", "gpu-c.internal:9400", "gpu-d.internal:9400"]}]
+
+  - job_name: routers  # Traefik: answers per deployment and status code, and how long clients waited
+    static_configs: [{targets: ["router-1.internal:8080", "router-2.internal:8080"]}]

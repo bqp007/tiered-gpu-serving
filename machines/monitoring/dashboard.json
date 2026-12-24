@@ -1,0 +1,845 @@
+{
+ "title": "Tiered GPU serving",
+ "uid": "tiered-gpu-serving",
+ "schemaVersion": 41,
+ "tags": [
+  "gpu",
+  "vllm"
+ ],
+ "editable": true,
+ "refresh": "10s",
+ "time": {
+  "from": "now-1h",
+  "to": "now"
+ },
+ "templating": {
+  "list": [
+   {
+    "name": "source",
+    "label": "Prometheus",
+    "type": "datasource",
+    "query": "prometheus"
+   },
+   {
+    "name": "deployment",
+    "label": "Deployment",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${source}"
+    },
+    "query": {
+     "query": "label_values(vllm:num_requests_running, model_name)",
+     "refId": "deployments"
+    },
+    "refresh": 2,
+    "includeAll": true,
+    "allValue": ".*",
+    "multi": true,
+    "current": {
+     "text": [
+      "All"
+     ],
+     "value": [
+      "$__all"
+     ]
+    }
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "stat",
+   "title": "Mean GPU utilization",
+   "description": "Average of all GPUs. Raising it is the goal.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${source}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "text"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "area"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "avg(DCGM_FI_DEV_GPU_UTIL)",
+     "legendFormat": ""
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "GPUs without work",
+   "description": "GPUs with less than 1 GB in use: free for other work.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${source}"
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 0,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "text"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "area"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "count(DCGM_FI_DEV_FB_USED < 1024) or vector(0)",
+     "legendFormat": ""
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "Refused or failed, last 5 min",
+   "description": "Share of answers with 429 or 5xx, all routers.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${source}"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "text"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "area"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "(sum(rate(traefik_router_requests_total{code=~\"429|5..\"}[5m])) or vector(0)) / clamp_min(sum(rate(traefik_router_requests_total[5m])), 0.001)",
+     "legendFormat": ""
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "type": "stat",
+   "title": "Requests per second",
+   "description": "All deployments.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${source}"
+   },
+   "gridPos": {
+    "x": 18,
+    "y": 0,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "text"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "area"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "sum(rate(traefik_router_requests_total[1m]))",
+     "legendFormat": ""
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "type": "timeseries",
+   "title": "GPU utilization",
+   "description": "One line per GPU (NVIDIA DCGM exporter).",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${source}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": false,
+      "showPoints": "never"
+     },
+     "max": 100
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "avg by (Hostname, gpu) (DCGM_FI_DEV_GPU_UTIL)",
+     "legendFormat": "{{Hostname}} GPU {{gpu}}"
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "type": "timeseries",
+   "title": "GPU memory in use",
+   "description": "In a sleep group it falls when members sleep.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${source}"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 4,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "decmbytes",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": false,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "avg by (Hostname, gpu) (DCGM_FI_DEV_FB_USED)",
+     "legendFormat": "{{Hostname}} GPU {{gpu}}"
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "Requests per second",
+   "description": "Finished requests, from vLLM.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${source}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 12,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": false,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "sum by (model_name) (rate(vllm:request_success_total{model_name=~\"$deployment\"}[1m]))",
+     "legendFormat": "{{model_name}}"
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "type": "timeseries",
+   "title": "Copies",
+   "description": "vLLM servers that answer Prometheus. The scaler moves this line. A sleeping copy counts too.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${source}"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 12,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "lineInterpolation": "stepAfter",
+      "showPoints": "never"
+     },
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "count by (model_name) (vllm:num_requests_running{model_name=~\"$deployment\"})",
+     "legendFormat": "{{model_name}}"
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "type": "timeseries",
+   "title": "Requests running and waiting",
+   "description": "Waiting requests mean that the copies are full.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${source}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 20,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": false,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "sum by (model_name) (vllm:num_requests_running{model_name=~\"$deployment\"})",
+     "legendFormat": "{{model_name}} running"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "sum by (model_name) (vllm:num_requests_waiting{model_name=~\"$deployment\"}) > 0",
+     "legendFormat": "{{model_name}} waiting"
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "type": "timeseries",
+   "title": "Time to first token, 95th percentile",
+   "description": "Measured by vLLM. It does not include the wake of a sleeping member.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${source}"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 20,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": false,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "histogram_quantile(0.95, sum by (le, model_name) (rate(vllm:time_to_first_token_seconds_bucket{model_name=~\"$deployment\"}[5m])))",
+     "legendFormat": "{{model_name}}"
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "type": "timeseries",
+   "title": "Time to the full answer at the router, 95th percentile",
+   "description": "What clients see, wakes included.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${source}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 28,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": false,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "label_replace(histogram_quantile(0.95, sum by (le, router) (rate(traefik_router_request_duration_seconds_bucket{router=~\"($deployment)-(copies|sleeping)@file\"}[5m]))), \"deployment\", \"$1\", \"router\", \"(.*)-(copies|sleeping)@file\")",
+     "legendFormat": "{{deployment}}"
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "type": "timeseries",
+   "title": "Refused and failed requests",
+   "description": "429: the copies are at their limit, or no room in the sleep groups within the accepted wait. 5xx: no copy could answer.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${source}"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 28,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": false,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "label_replace(sum by (router, code) (rate(traefik_router_requests_total{router=~\"($deployment)-(copies|sleeping)@file\",code=~\"429|5..\"}[1m])), \"deployment\", \"$1\", \"router\", \"(.*)-(copies|sleeping)@file\")",
+     "legendFormat": "{{deployment}} {{code}}"
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "type": "timeseries",
+   "title": "Sleep groups: wait for an awake member, 95th percentile",
+   "description": "From the arrival of a request at its group until its member is awake.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${source}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 36,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": false,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "histogram_quantile(0.95, sum by (le, model_name) (rate(tgs_gpu_wait_seconds_bucket{model_name=~\"$deployment\"}[5m])))",
+     "legendFormat": "{{model_name}}"
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "type": "timeseries",
+   "title": "Requests that a second copy got",
+   "description": "The main copy could not answer them at once: busy models hold its GPU, or its server or machine is lost.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${source}"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 36,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": false,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "label_replace(sum by (service) (rate(traefik_service_requests_total{service=~\"($deployment)-2@file\"}[1m])), \"deployment\", \"$1\", \"service\", \"(.*)-2@file\")",
+     "legendFormat": "{{deployment}}"
+    }
+   ]
+  },
+  {
+   "id": 15,
+   "type": "timeseries",
+   "title": "Sleep groups: wakes and pauses per hour",
+   "description": "A pause stops the answers of a busy member for another one. Many pauses: move one of them to a GPU of its own.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${source}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 44,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": false,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "sum by (model_name) (increase(tgs_gpu_wakes_total{model_name=~\"$deployment\"}[1h]))",
+     "legendFormat": "{{model_name}} wakes"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "sum by (model_name) (increase(tgs_gpu_pauses_total{model_name=~\"$deployment\"}[1h])) > 0",
+     "legendFormat": "{{model_name}} pauses"
+    }
+   ]
+  },
+  {
+   "id": 16,
+   "type": "timeseries",
+   "title": "Sleep groups: servers that ended, last hour",
+   "description": "Each one loads again from disk. A frozen one was stopped because its requests made no progress for 10 s.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${source}"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 44,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": false,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "sum by (model_name) (increase(tgs_gpu_servers_ended_total{model_name=~\"$deployment\"}[1h]))",
+     "legendFormat": "{{model_name}}"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${source}"
+     },
+     "expr": "sum by (model_name) (increase(tgs_gpu_servers_frozen_total{model_name=~\"$deployment\"}[1h])) > 0",
+     "legendFormat": "{{model_name}}, frozen"
+    }
+   ]
+  }
+ ]
+}

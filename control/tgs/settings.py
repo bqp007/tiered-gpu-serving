@@ -1,0 +1,398 @@
+"""Company settings and deployment records: read from YAML, checked once, here."""
+
+from __future__ import annotations
+
+import dataclasses
+import re
+import types
+import typing
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+
+
+class SettingsError(ValueError):
+    """A settings file is wrong. The message names the file and the field."""
+
+
+# --- Company settings -------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Slice:
+    profile: str  # NVIDIA MIG profile, for example "2g.20gb"
+    memory_gb: float
+
+
+@dataclass(frozen=True)
+class GpuType:
+    memory_gb: float
+    slices: tuple[Slice, ...] = ()  # slice sizes of the MIG layout
+
+
+@dataclass(frozen=True)
+class Machine:
+    address: str  # host name or IP that the control machine and the routers reach
+    gpu_type: str
+    gpus: int
+    dedicated_gpus: tuple[int, ...] = ()  # the only whole GPUs that `tgs` may use
+    warm_slices: dict[str, tuple[str, ...]] = field(default_factory=dict)  # by GPU: its slices, as nvidia-smi -L lists
+
+    @property
+    def devices(self) -> dict[str, str]:
+        """What `tgs` may give to a copy, and its kind: whole GPUs such as "4", and slices such as "6:0"."""
+        gpus = {str(gpu): self.gpu_type for gpu in self.dedicated_gpus}
+        slices = {
+            f"{gpu}:{i}": f"{self.gpu_type} {profile}"
+            for gpu, profiles in self.warm_slices.items()
+            for i, profile in enumerate(profiles)
+        }
+        return gpus | slices
+
+
+@dataclass(frozen=True)
+class SleepGroup:
+    """One GPU whose members take turns."""
+
+    machine: str
+    gpu: int
+    ram_gb: float  # system RAM set aside for the members
+
+
+@dataclass(frozen=True)
+class Queries:
+    """PromQL. The first two return one series per deployment, the last two one per GPU."""
+
+    requests_per_second: str
+    requests_in_progress: str
+    gpu_utilization: str  # 0 to 1
+    gpu_memory_used_gb: str
+
+
+@dataclass(frozen=True)
+class Prometheus:
+    url: str  # also a gateway or Grafana's data source proxy
+    queries: Queries
+    token_file: str | None = None  # holds the bearer token, where Prometheus asks for one
+    deployment_label: str = "model_name"
+    machine_label: str = "Hostname"
+    gpu_label: str = "gpu"
+
+
+@dataclass(frozen=True)
+class RouterInstance:
+    address: str  # machine reached over SSH, where the routes are written
+    api_url: str  # Traefik API, read to confirm that a change arrived
+
+
+@dataclass(frozen=True)
+class Router:
+    domain: str  # a deployment's host name is <deployment>.<domain>
+    instances: tuple[RouterInstance, ...]
+    max_body_mb: int = 32  # of a request that may go to another copy: the router keeps it until the answer starts
+
+
+@dataclass(frozen=True)
+class Placement:
+    """Starting values of the tier and floor rules."""
+
+    history_days: int = 14
+    idle_after_minutes: int = 10
+    idle_share: float = 0.5
+    sleeping_memory_gb: float = 2.0  # GPU memory that a vLLM server keeps while it sleeps
+    server_ram_gb: float = 10.0  # system RAM of a vLLM server, on top of the weights
+    copy_gb_per_s: float = 20.0  # between RAM and GPU; machines/README.md says how to measure it
+
+
+@dataclass(frozen=True)
+class Scaler:
+    mode: Literal["pause", "dry_run", "act"] = "dry_run"
+    headroom_scope: Literal["no-outage", "all"] = "no-outage"
+    add_at_load: float = 0.7
+    remove_below_load: float = 0.3
+    remove_after_minutes: int = 30
+    actions_per_minute: int = 4
+    start_timeout_minutes: int = 15
+    failed_after_minutes: int = 3  # without an answer, a copy or a machine counts as failed
+    ssh_user: str = "tgs"
+
+
+@dataclass(frozen=True)
+class Company:
+    prometheus: Prometheus
+    gpu_types: dict[str, GpuType]
+    machines: dict[str, Machine]
+    router: Router | None = None  # needed as soon as `tgs` starts a copy or writes a sleep group
+    sleep_groups: dict[str, SleepGroup] = field(default_factory=dict)
+    image: str = "tgs-gpu:v1"  # built from machines/gpu/Dockerfile
+    model_cache: str = "/srv/hf-cache"  # Hugging Face cache on each GPU machine
+    first_port: int = 9000  # GPU 0 listens here, GPU 3 on 9030, slice 1 of GPU 6 on 9061
+    placement: Placement = field(default_factory=Placement)
+    scaler: Scaler = field(default_factory=Scaler)
+
+    def port(self, device: str) -> int:
+        gpu, _, piece = device.partition(":")
+        return self.first_port + 10 * int(gpu) + int(piece or 0)
+
+
+# --- Deployment records -----------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Capacity:
+    """Load test of one copy: what it serves within the latency that its users accept."""
+
+    rps: float
+    concurrent: int
+
+
+@dataclass(frozen=True)
+class WarmUp:
+    path: str
+    body: dict[str, Any]
+
+
+Tier = Literal["dedicated", "warm_slice", "sleep_group"]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Deployment:
+    """One team's one model. A field left out is unknown; the report lists it as missing."""
+
+    name: str
+    team: str
+    model: str
+    engine: Literal["vllm", "other"]
+    gpu_type: str
+    tier: Tier | None = None  # None: the report measures it, and nothing else touches it
+    slice: str | None = None  # MIG profile, for a warm slice
+    copies: int | Literal["auto"] | None = None  # with devices of their own. None: `tgs` starts none
+    sleep_groups: tuple[str, ...] = ()  # where it sleeps: the main copy, then the second copy
+    awake_memory_gb: float | None = None  # in a sleep group: weights and KV cache
+    compose_file: str | None = None  # the team's own, on the GPU machines, in place of the one that `tgs` writes
+    placed_on: tuple[str, ...] = ()  # machine of each copy that runs today
+    serving_flags: tuple[str, ...] = ()
+    gpus_per_copy: int = 1
+    new: bool = False  # no traffic history yet
+    weights_gb: float | None = None
+    gpu_memory_gb: float | None = None  # held by one copy today
+    capacity: Capacity | None = None
+    copy_start_s: float | None = None  # load reaches the limit → the new copy serves
+    needs_isolation: bool | None = None
+    outage_accepted: bool | None = None
+    accepted_wait_s: float = 10.0  # for a sleeping model, before the request is refused
+    forecast_peak_rps: float | None = None
+    priority: Literal[1, 2, 3] = 2
+    warm_up: WarmUp = WarmUp("/v1/completions", {"prompt": "warm up", "max_tokens": 1})
+
+    @property
+    def device_kind(self) -> str:
+        """As in Machine.devices."""
+        return f"{self.gpu_type} {self.slice}" if self.tier == "warm_slice" else self.gpu_type
+
+
+@dataclass(frozen=True, kw_only=True)
+class ManagedDeployment(Deployment):
+    """`tgs` starts and stops its copies. What that needs is never unknown."""
+
+    engine: Literal["vllm"]  # its metrics show when a copy has no requests left
+    tier: Tier = field()  # field() takes away the default that Deployment gives
+    copies: int | Literal["auto"] = field()
+    capacity: Capacity = field()
+    outage_accepted: bool = field()
+
+
+@dataclass(frozen=True, kw_only=True)
+class ScaledDeployment(ManagedDeployment):
+    """The scaler sets the number of its copies."""
+
+    copies: Literal["auto"] = field()
+    copy_start_s: float = field()
+    forecast_peak_rps: float = field()
+
+
+def managed(deployments: dict[str, Deployment]) -> dict[str, ManagedDeployment]:
+    return {name: d for name, d in deployments.items() if isinstance(d, ManagedDeployment)}
+
+
+def scaled(deployments: dict[str, Deployment]) -> dict[str, ScaledDeployment]:
+    return {name: d for name, d in deployments.items() if isinstance(d, ScaledDeployment)}
+
+
+def members_of(group: str, deployments: dict[str, Deployment]) -> list[Deployment]:
+    return [d for d in deployments.values() if group in d.sleep_groups]
+
+
+def room_gb(company: Company, group: str, deployments: dict[str, Deployment]) -> float:
+    """GPU memory for awake members: what all members hold while asleep is not available."""
+    memory = company.gpu_types[company.machines[company.sleep_groups[group].machine].gpu_type].memory_gb
+    return memory - len(members_of(group, deployments)) * company.placement.sleeping_memory_gb
+
+
+# --- Loading ----------------------------------------------------------------
+
+_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def load_company(path: Path) -> Company:
+    company = _build(Company, _read(path), str(path))
+    owners: dict[tuple[str, int], str] = {}  # of each GPU
+    for name, machine in company.machines.items():
+        where = f"{path}: machines.{name}"
+        if machine.gpu_type not in company.gpu_types:
+            raise SettingsError(f"{where}: unknown gpu_type {machine.gpu_type!r}")
+        for gpu in machine.dedicated_gpus:
+            _claim(owners, name, gpu, machine, f"{where}.dedicated_gpus")
+        for gpu in machine.warm_slices:
+            _claim(owners, name, int(gpu) if gpu.isdigit() else -1, machine, f"{where}.warm_slices")
+    for name, group in company.sleep_groups.items():
+        where = f"{path}: sleep_groups.{name}"
+        if not _NAME.fullmatch(name):
+            raise SettingsError(f"{where}: a name has only a-z, 0-9 and -")
+        if group.machine not in company.machines:
+            raise SettingsError(f"{where}: unknown machine {group.machine!r}")
+        _claim(owners, group.machine, group.gpu, company.machines[group.machine], where)
+    rule = company.scaler
+    if not 0 < 2 * rule.remove_below_load <= rule.add_at_load < 1:  # else the last copy left would call for a second
+        raise SettingsError(f"{path}: scaler: remove_below_load must be at most half of add_at_load, both 0 to 1")
+    return company
+
+
+def _claim(owners: dict[tuple[str, int], str], name: str, gpu: int, machine: Machine, where: str) -> None:
+    """A GPU has one owner."""
+    if not 0 <= gpu < machine.gpus:
+        raise SettingsError(f"{where}: {name} has no such GPU")
+    if (name, gpu) in owners:
+        raise SettingsError(f"{where}: GPU {gpu} of {name} is also in {owners[name, gpu].split(': ')[-1]}")
+    owners[name, gpu] = where
+
+
+def load_deployments(path: Path, company: Company) -> dict[str, Deployment]:
+    entries = _read(path).get("deployments")
+    if not isinstance(entries, list):
+        raise SettingsError(f"{path}: needs a list named deployments")
+    records: dict[str, Deployment] = {}
+    for i, entry in enumerate(entries):
+        name, copies = (entry.get("name"), entry.get("copies")) if isinstance(entry, dict) else (None, None)
+        where = f"{path}: {name or f'deployments[{i}]'}"
+        kind = Deployment if copies is None else ScaledDeployment if copies == "auto" else ManagedDeployment
+        record = _build(kind, entry, where)
+        if record.name in records:
+            raise SettingsError(f"{where}: listed twice")
+        _check_record(record, company, where)
+        records[record.name] = record
+    for group in company.sleep_groups:
+        _check_group(group, company, records, f"{path}: sleep group {group}")
+    return records
+
+
+def _check_record(d: Deployment, company: Company, where: str) -> None:
+    if not _NAME.fullmatch(d.name):
+        raise SettingsError(f"{where}: a name has only a-z, 0-9 and -, as it becomes a host name")
+    if d.gpu_type not in company.gpu_types:
+        raise SettingsError(f"{where}: unknown gpu_type {d.gpu_type!r}")
+    if d.gpus_per_copy < 1 or (d.capacity and 0 in (d.capacity.rps, d.capacity.concurrent)):
+        raise SettingsError(f"{where}: gpus_per_copy and capacity must be above 0")
+    if unknown := set(d.placed_on) - set(company.machines):
+        raise SettingsError(f"{where}: unknown machines {sorted(unknown)}")
+    if d.tier == "warm_slice" and (d.slice is None or d.gpus_per_copy != 1):
+        raise SettingsError(f"{where}: a warm_slice needs `slice`, and a copy has only one")
+    if d.tier == "sleep_group" and not d.sleep_groups:
+        raise SettingsError(f"{where}: the tier sleep_group needs `sleep_groups`")
+    if d.compose_file and d.tier not in (None, "dedicated"):
+        raise SettingsError(f"{where}: a deployment with its own compose_file can only be dedicated")
+    if (d.sleep_groups or isinstance(d, ManagedDeployment)) and company.router is None:
+        raise SettingsError(f"{where}: `copies` and `sleep_groups` need the router's settings in company.yaml")
+    if isinstance(d, ManagedDeployment):
+        if not any(list(m.devices.values()).count(d.device_kind) >= d.gpus_per_copy for m in company.machines.values()):
+            raise SettingsError(f"{where}: no machine gives `tgs` {d.gpus_per_copy} x {d.device_kind}")
+        if d.copies != "auto" and d.copies < (1 if d.outage_accepted else 2):
+            raise SettingsError(f"{where}: `copies` must be at least 1, and 2 when no outage is accepted")
+    if (d.sleep_groups or isinstance(d, ManagedDeployment)) and "--disable-log-stats" in d.serving_flags:
+        raise SettingsError(f"{where}: must not use --disable-log-stats: its metrics show that it works")
+    if d.sleep_groups:
+        _check_sleeper(d, company, where)
+
+
+def _check_sleeper(d: Deployment, company: Company, where: str) -> None:
+    if unknown := set(d.sleep_groups) - set(company.sleep_groups):
+        raise SettingsError(f"{where}: unknown sleep_groups {sorted(unknown)}")
+    machines = [company.sleep_groups[group].machine for group in d.sleep_groups]
+    if len(machines) > 2 or len(set(machines)) < len(machines):
+        raise SettingsError(f"{where}: sleep_groups takes a main copy and a second copy, on two machines")
+    if d.needs_isolation or d.engine != "vllm" or d.gpus_per_copy != 1:
+        raise SettingsError(f"{where}: a sleep group is for vLLM, for one GPU, and not for needs_isolation")
+    if d.weights_gb is None or d.awake_memory_gb is None or not d.accepted_wait_s:
+        raise SettingsError(f"{where}: a sleep group needs weights_gb, awake_memory_gb and an accepted_wait_s above 0")
+
+
+def _check_group(name: str, company: Company, deployments: dict[str, Deployment], where: str) -> None:
+    """Every member can be awake alone, and all of them fit the RAM set aside."""
+    members, room = members_of(name, deployments), room_gb(company, name, deployments)
+    for d in members:
+        if not d.weights_gb < d.awake_memory_gb <= room:
+            raise SettingsError(
+                f"{where}: awake_memory_gb of {d.name}, {d.awake_memory_gb:g}, must exceed its weights "
+                f"and fit the room of {room:g} GB"
+            )
+    needed_gb = sum(d.weights_gb + company.placement.server_ram_gb for d in members)
+    if needed_gb > company.sleep_groups[name].ram_gb:
+        ram_gb = company.sleep_groups[name].ram_gb
+        raise SettingsError(f"{where}: the members need {needed_gb:g} GB of RAM, ram_gb is {ram_gb:g}")
+
+
+def _read(path: Path) -> dict[str, Any]:
+    try:
+        data = yaml.safe_load(path.read_text())
+    except (OSError, yaml.YAMLError) as error:
+        raise SettingsError(f"{path}: {error}") from error
+    if not isinstance(data, dict):
+        raise SettingsError(f"{path}: must be a mapping")
+    return data
+
+
+def _build(kind: Any, value: Any, where: str) -> Any:
+    """Convert YAML data to `kind`, refusing unknown fields and wrong types."""
+    origin, args = typing.get_origin(kind), typing.get_args(kind)
+    if dataclasses.is_dataclass(kind):
+        if not isinstance(value, dict):
+            raise SettingsError(f"{where}: must be a mapping")
+        hints = typing.get_type_hints(kind)
+        fields = {f.name: f for f in dataclasses.fields(kind)}
+        unknown = set(value) - set(fields)
+        if unknown:
+            raise SettingsError(f"{where}: unknown fields {sorted(map(str, unknown))}")
+        required = {
+            name
+            for name, f in fields.items()
+            if f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING
+        }
+        if required - set(value):
+            raise SettingsError(f"{where}: missing fields {sorted(required - set(value))}")
+        return kind(**{k: _build(hints[k], v, f"{where}.{k}") for k, v in value.items()})
+    if origin in (types.UnionType, typing.Union):  # an absent field stays None, so None is never a value
+        kinds = [a for a in args if a is not types.NoneType]
+        if len(kinds) == 1:
+            return _build(kinds[0], value, where)
+        return _build(kinds[1] if isinstance(value, str) else kinds[0], value, where)  # a number, or a word
+    if origin is Literal:
+        if value not in args:
+            raise SettingsError(f"{where}: must be one of {list(args)}, not {value!r}")
+        return value
+    if origin is tuple:
+        if not isinstance(value, list):
+            raise SettingsError(f"{where}: must be a list")
+        return tuple(_build(args[0], v, f"{where}[{i}]") for i, v in enumerate(value))
+    if origin is dict:
+        if not isinstance(value, dict):
+            raise SettingsError(f"{where}: must be a mapping")
+        return {str(k): v if args[1] is Any else _build(args[1], v, f"{where}.{k}") for k, v in value.items()}
+    if kind is float and isinstance(value, int) and not isinstance(value, bool):
+        value = float(value)
+    if not isinstance(value, kind) or (isinstance(value, bool) and kind is not bool):
+        raise SettingsError(f"{where}: must be {kind.__name__}, not {value!r}")
+    if isinstance(value, (int, float)) and value < 0:
+        raise SettingsError(f"{where}: must not be negative")
+    return value

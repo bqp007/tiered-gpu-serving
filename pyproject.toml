@@ -1,29 +1,33 @@
 [project]
 name = "tiered-gpu-serving"
 version = "0.1.0"
-description = "Raise GPU utilization of model serving on Docker compose: measure, sleep groups, a scaler and MIG slices, each usable alone."
+description = "Raise the utilization of GPUs that serve models with Docker compose: sleep groups, MIG slices, dedicated copies that follow the traffic."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 dependencies = ["pyyaml>=6"]
 
 [project.scripts]
-tgs = "tiered_gpu_serving.cli:main"
+tgs = "tgs.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["hypothesis>=6", "pytest>=8", "ruff"]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build.targets.wheel]
+packages = ["control/tgs"]
+
 [tool.pytest.ini_options]
-pythonpath = ["src"]
-testpaths = ["tests"]
-markers = ["integration: runs real llama-swap or Traefik; see README, Development"]
+pythonpath = ["control"]
+testpaths = ["control/tests", "machines/tests"]
+markers = ["integration: runs the real tgs-gpu or Traefik; see README, Work on it"]
 
 [tool.ruff]
 line-length = 120
+src = ["control"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]

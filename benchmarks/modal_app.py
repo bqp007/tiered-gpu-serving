@@ -1,7 +1,8 @@
-"""Run gpu_bench.py on a rented GPU (modal.com), in the image of sleep-group/Dockerfile.
+"""Run gpu_bench.py on rented GPUs (modal.com), in the image of machines/gpu/Dockerfile.
 
     modal run benchmarks/modal_app.py::download                          the weights, once, without a GPU
     GPU=A100-80GB modal run --detach benchmarks/modal_app.py --job ID --args "solo OUT chat-4b" --minutes 20
+    GPU=A100-80GB:2 RAM_GB=176 modal run --detach benchmarks/modal_app.py --job ID --args "groups OUT" --minutes 65
     modal volume get tgs-bench ID                                        the results
 
 A job stops after `--minutes`, whatever happens to the computer that started it, and its ID works once.
@@ -21,14 +22,17 @@ results = modal.Volume.from_name("tgs-bench", create_if_missing=True)
 weights = modal.Volume.from_name("tgs-bench-weights", create_if_missing=True)
 image = modal.Image.debian_slim()
 if modal.is_local():
-    group = ROOT / "sleep-group"
+    machines = ROOT / "machines"
     image = (
-        modal.Image.from_dockerfile(group / "Dockerfile", context_dir=group)
+        modal.Image.from_dockerfile(machines / "gpu/Dockerfile", context_dir=machines / "gpu")
         .entrypoint([])
         .run_commands("command -v python || ln -s $(command -v python3) /usr/local/bin/python", "python --version")
-        .env({"HF_HUB_DISABLE_PROGRESS_BARS": "1", "PYTHONPATH": "/repo/src"})
-        .add_local_dir(ROOT / "src", "/repo/src")
-        .add_local_dir(ROOT / "config", "/repo/config")
+        .apt_install("tini")
+        .dockerfile_commands("COPY --from=traefik:v3.8.3 /usr/local/bin/traefik /usr/local/bin/traefik")
+        .env({"HF_HUB_DISABLE_PROGRESS_BARS": "1", "PYTHONPATH": "/repo/control"})
+        .env({"TRAFFIC_S": os.environ.get("TRAFFIC_S", "480")})  # for each of the three traffic runs of `groups`
+        .add_local_dir(ROOT / "control/tgs", "/repo/control/tgs")
+        .add_local_file(machines / "router/traefik.yaml", "/repo/machines/router/traefik.yaml")
         .add_local_file(ROOT / "benchmarks/gpu_bench.py", "/repo/gpu_bench.py")
     )
 WEIGHTS = {"/root/.cache/huggingface": weights}
@@ -49,7 +53,7 @@ def download() -> None:
 
 
 @app.function(
-    image=image, gpu=os.environ.get("GPU", "A100-80GB"), cpu=12, memory=int(os.environ.get("RAM_GB", "64")) * 1024,
+    image=image, gpu=os.environ.get("GPU", "A100-80GB"), cpu=16, memory=int(os.environ.get("RAM_GB", "64")) * 1024,
     volumes={**WEIGHTS, "/results": results}, timeout=90 * 60, startup_timeout=1200,
     retries=0, max_containers=1, scaledown_window=2, single_use_containers=True,
 )  # fmt: skip

@@ -15,14 +15,14 @@
   <text x="415.0" y="281" text-anchor="middle" font-size="13" fill="#57606a">address</text>
   <rect x="690" y="60" width="250" height="150" rx="5" fill="#f3f5f7" stroke="#1f2328" stroke-width="1.4"/>
   <text x="815.0" y="98" text-anchor="middle" font-size="15" font-weight="600">GPU machines</text>
-  <text x="815.0" y="116" text-anchor="middle" font-size="13" fill="#57606a">copies :9000 + GPU</text>
-  <text x="815.0" y="134" text-anchor="middle" font-size="13" fill="#57606a">sleep group :8100, :8101</text>
+  <text x="815.0" y="116" text-anchor="middle" font-size="13" fill="#57606a">tgs-gpu, or a team&#x27;s own copy:</text>
+  <text x="815.0" y="134" text-anchor="middle" font-size="13" fill="#57606a">:9000 + 10 x GPU + slice</text>
   <text x="815.0" y="150" text-anchor="middle" font-size="13" fill="#57606a">DCGM exporter :9400</text>
   <text x="815.0" y="168" text-anchor="middle" font-size="13" fill="#57606a">tgs-machine</text>
-  <text x="815.0" y="184" text-anchor="middle" font-size="13" fill="#57606a">one compose file per deployment</text>
+  <text x="815.0" y="184" text-anchor="middle" font-size="13" fill="#57606a">files from tgs files</text>
   <rect x="300" y="430" width="230" height="100" rx="5" fill="#f3f5f7" stroke="#1f2328" stroke-width="1.4"/>
-  <text x="415.0" y="468" text-anchor="middle" font-size="15" font-weight="600">Scaler</text>
-  <text x="415.0" y="487" text-anchor="middle" font-size="13" fill="#57606a">company, deployments, groups</text>
+  <text x="415.0" y="468" text-anchor="middle" font-size="15" font-weight="600">Control machine</text>
+  <text x="415.0" y="487" text-anchor="middle" font-size="13" fill="#57606a">tgs apply, the scaler</text>
   <text x="415.0" y="504" text-anchor="middle" font-size="13" fill="#57606a">SSH key, Prometheus token</text>
   <rect x="690" y="430" width="250" height="100" rx="5" fill="#f3f5f7" stroke="#1f2328" stroke-width="1.4"/>
   <text x="815.0" y="476" text-anchor="middle" font-size="15" font-weight="600">Prometheus and Grafana</text>
@@ -39,13 +39,13 @@
   <text x="370" y="383" font-size="13" text-anchor="end" fill="#57606a">tgs-machine; HTTP :8080</text>
   <path d="M470 430V390H740V212" fill="none" stroke="#1f2328" stroke-width="1.6" marker-end="url(#a)"/>
   <text x="482" y="380" font-size="13" text-anchor="start" fill="#57606a">SSH :22, same key;</text>
-  <text x="482" y="409" font-size="13" text-anchor="start" fill="#57606a">HTTP: copies&#x27; health</text>
+  <text x="482" y="409" font-size="13" text-anchor="start" fill="#57606a">HTTP :9000+, health</text>
   <path d="M530 490H688" fill="none" stroke="#1f2328" stroke-width="1.6" marker-end="url(#a)"/>
   <text x="609" y="480" font-size="13" text-anchor="middle" fill="#57606a">HTTP(S), token</text>
   <text x="609" y="508" font-size="13" text-anchor="middle" fill="#57606a">if it asks for one</text>
   <path d="M880 430V212" fill="none" stroke="#1f2328" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a)"/>
   <text x="872" y="300" font-size="13" text-anchor="end" fill="#57606a">scrapes :9000+,</text>
-  <text x="872" y="317" font-size="13" text-anchor="end" fill="#57606a">:8101, :9400</text>
+  <text x="872" y="317" font-size="13" text-anchor="end" fill="#57606a">:9400</text>
   <path d="M690 455H652V292H532" fill="none" stroke="#1f2328" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a)"/>
   <text x="662" y="335" font-size="13" text-anchor="start" fill="#57606a">scrapes</text>
   <text x="662" y="352" font-size="13" text-anchor="start" fill="#57606a">:8080</text>

@@ -1,0 +1,30 @@
+# Traefik's static settings, the same on both instances. The routes are in the folder that `providers` names.
+entryPoints:
+  web:
+    address: ":80"
+    transport:
+      respondingTimeouts:
+        readTimeout: 0s  # a request may wait for a wake, then stream for minutes
+
+serversTransport:
+  maxIdleConnsPerHost: -1  # a new connection for each request: an old one may lead to a machine that is gone
+  forwardingTimeouts:
+    dialTimeout: 1s  # a lost machine: ask another copy
+
+providers:
+  file:
+    directory: /etc/traefik/routes  # mount the folder, not one file: a rename replaces the file
+    watch: true
+
+api:
+  insecure: true  # port 8080, read by the scaler; open it to the scaler's machine only
+
+metrics:
+  prometheus:
+    addServicesLabels: true
+    addRoutersLabels: true  # HTTP 429 per deployment
+
+ping: {}  # keepalived asks it whether this instance works
+accessLog: {}
+log:
+  level: INFO

@@ -1,5 +1,6 @@
 # One record per deployment (one team's one model). Copy to deployments.yaml. All values here are examples.
 # Leave out a field you do not know: the weekly report lists what is missing.
+# To move a deployment to another tier, change `tier` and run `tgs apply <name>`.
 
 deployments:
   - name: search-rerank
@@ -7,51 +8,60 @@ deployments:
     model: BAAI/bge-reranker-v2-m3
     engine: vllm
     gpu_type: A100-80GB
-    setup: shared_gpu
-    placed_on: [gpu-c]          # machine of each copy that runs today
+    tier: sleep_group           # dedicated, warm_slice or sleep_group. Without it, only the report reads this record
+    sleep_groups: [small-1, small-2]  # the main copy and the second copy, which answers when the main one cannot
+    awake_memory_gb: 4          # GPU memory while awake, for the weights and the KV cache
     serving_flags: ["--max-model-len", "1024"]
     weights_gb: 1.1
-    gpu_memory_gb: 8.4          # held by one copy today
     # The three answers that decide the tier:
     needs_isolation: false      # must not share GPU memory with other teams' models
-    outage_accepted: true       # may be without service until its copy restarts after a machine failure
-    accepted_wait_s: 5          # longest wait for a wake after idle time
+    outage_accepted: true       # after a failure, requests may wait for the wake of its second copy
+    accepted_wait_s: 5          # longest wait for a sleeping model. 10 when left out
     # From a load test of one copy, within the latency that its users accept:
     capacity: {rps: 40, concurrent: 16}
-    warm_up: {path: /v1/rerank, body: {query: warm up, documents: [warm up]}}
+    warm_up: {path: /v1/rerank, body: {query: warm up, documents: [warm up]}}  # left out: one token of /v1/completions
 
   - name: chat-small
     team: assistant
     model: Qwen/Qwen3-4B
     engine: vllm
     gpu_type: A100-80GB
-    setup: shared_gpu
-    placed_on: [gpu-c]
+    tier: sleep_group
+    copies: auto                # when it is too busy to share, it gets a GPU of its own for as long as that lasts
+    sleep_groups: [small-2, small-1]
+    awake_memory_gb: 16
     weights_gb: 8
-    gpu_memory_gb: 24
     needs_isolation: false
     outage_accepted: true
-    accepted_wait_s: 3
     capacity: {rps: 10, concurrent: 32}
-    warm_up: {path: /v1/completions, body: {prompt: warm up, max_tokens: 1}}
+    forecast_peak_rps: 8
+    copy_start_s: 120
 
   - name: chat-large
     team: assistant
     model: Qwen/Qwen3-32B
     engine: vllm
     gpu_type: H100-80GB
-    setup: whole_gpu
-    placed_on: [gpu-a, gpu-a, gpu-b]
+    tier: dedicated
+    copies: auto                # follows the traffic, up to the forecast peak. A number: always so many
     gpus_per_copy: 1
     weights_gb: 65
-    gpu_memory_gb: 74
     needs_isolation: true
     outage_accepted: false
     accepted_wait_s: 0
     capacity: {rps: 6, concurrent: 24}
-    # Only for the scaler:
     forecast_peak_rps: 40
     copy_start_s: 180
     priority: 1                 # 1: a user waits; 2: user-facing, later is fine; 3: internal
-    planned_floors:
-      - {copies: 4, start: 2027-01-15T19:00:00+07:00, end: 2027-01-15T21:00:00+07:00}
+
+  - name: docs-search
+    team: docs
+    model: Qwen/Qwen3-Embedding-0.6B
+    engine: vllm
+    gpu_type: A100-80GB         # no tier: its team runs it, and the report measures it
+    placed_on: [gpu-c]          # machine of each copy that runs today
+    weights_gb: 1.2
+    gpu_memory_gb: 8.4          # held by one copy today
+    needs_isolation: false
+    outage_accepted: true
+    capacity: {rps: 60, concurrent: 32}

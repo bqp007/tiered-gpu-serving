@@ -16,20 +16,24 @@ router:
     - {address: router-2, api_url: "http://router-2:8080"}
 
 gpu_types:
-  lab-80GB: {memory_gb: 80, slices: [{profile: 3g.40gb, memory_gb: 40}]}
+  large-80GB: {memory_gb: 80}
+  small-80GB: {memory_gb: 80, slices: [{profile: 3g.40gb, memory_gb: 40}]}
 
 machines:
-  gpu-a: {address: gpu-a, gpu_type: lab-80GB, gpus: 3, scaler_gpus: [0, 1, 2]}
-  gpu-b: {address: gpu-b, gpu_type: lab-80GB, gpus: 3, scaler_gpus: [0, 1, 2]}
-  gpu-c: {address: gpu-c, gpu_type: lab-80GB, gpus: 1}
+  gpu-a: {address: gpu-a, gpu_type: large-80GB, gpus: 3, dedicated_gpus: [0, 1, 2]}
+  gpu-b: {address: gpu-b, gpu_type: large-80GB, gpus: 3, dedicated_gpus: [0, 1, 2]}
+  gpu-c: {address: gpu-c, gpu_type: small-80GB, gpus: 3, dedicated_gpus: [1], warm_slices: {2: [3g.40gb, 3g.40gb]}}
+  gpu-d: {address: gpu-d, gpu_type: small-80GB, gpus: 3, dedicated_gpus: [1], warm_slices: {2: [3g.40gb, 3g.40gb]}}
+
+sleep_groups:  # 80 GB minus 3 members x 2 GB asleep: 74 GB of room, so two of the three members fit at a time
+  small-1: {machine: gpu-c, gpu: 0, ram_gb: 96}
+  small-2: {machine: gpu-d, gpu: 0, ram_gb: 96}
 
 placement:
   history_days: 0  # 14 on a real fleet: here, the scenarios' own traffic must not raise the floor
-  wake_estimates: [{weights_gb_up_to: 40, seconds: 1}]
 
 scaler:
   mode: act
   headroom_scope: no-outage
   remove_after_minutes: 3  # 30 on a real fleet: here, nobody wants to wait that long
   start_timeout_minutes: 2
-  deployments: [chat-large]

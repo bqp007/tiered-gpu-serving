@@ -1,0 +1,150 @@
+"""tgs-machine as sshd runs it: a request in SSH_ORIGINAL_COMMAND, with stand-ins for docker and nvidia-smi."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tgs.files import helper_settings
+
+SCRIPT = Path(__file__).parent.parent / "tgs-machine"
+DEVICES = {"0": 9000, "1": 9010, "2": 9020, "3": 9030, "5:1": 9051}
+GPU_MACHINE = {"devices": DEVICES, "compose_files": {"chat": "chat.yaml"}}
+STAND_IN = """import json, os, sys
+name = os.path.basename(sys.argv[0])
+variables = {k: v for k, v in os.environ.items() if k.startswith("TGS_") and k != "TGS_FOLDER"}
+with open("calls", "a") as calls:
+    print(json.dumps([[name, *sys.argv[1:]], variables]), file=calls)
+answers = json.load(open("answers"))
+sys.stdout.write(answers.get(name if name == "nvidia-smi" else "logs" if "logs" in sys.argv else sys.argv[1], ""))
+if "error" in answers:
+    sys.exit(answers["error"])
+"""
+
+
+@pytest.fixture
+def machine(tmp_path):
+    (tmp_path / "chat.yaml").write_text("services: {}")
+    for name in ("docker", "nvidia-smi"):
+        (tmp_path / name).write_text(f"#!{sys.executable}\n{STAND_IN}")
+        (tmp_path / name).chmod(0o755)
+
+    def run(request, config=GPU_MACHINE, **answers):
+        (tmp_path / "answers").write_text(json.dumps(answers))
+        (tmp_path / "calls").write_text("")
+        (tmp_path / "machine.json").write_text(json.dumps(config))
+        env = {"PATH": f"{tmp_path}:{os.environ['PATH']}", "TGS_FOLDER": str(tmp_path)}
+        if request is not None:
+            env["SSH_ORIGINAL_COMMAND"] = request
+        done = subprocess.run([SCRIPT], env=env, cwd=tmp_path, capture_output=True, text=True, timeout=30)
+        return done, [json.loads(line) for line in (tmp_path / "calls").read_text().splitlines()]
+
+    return run
+
+
+def test_a_copy_is_named_after_its_first_device(machine):
+    done, calls = machine("start chat 3,1")
+    compose = ["docker", "compose", "-p", "tgs-chat-3", "-f", "chat.yaml"]
+    assert done.returncode == 0, done.stderr
+    command, variables = calls[-1]
+    version = variables.pop("TGS_VERSION")
+    assert command == [*compose, "up", "-d"]
+    assert variables == {"TGS_DEPLOYMENT": "chat", "TGS_DEVICES": "3,1", "TGS_PORT": "9030"}
+    done, calls = machine("stop chat 3", logs="out of memory\n")
+    assert json.loads(done.stdout) == {"log": "out of memory\n"}
+    assert [command[6:] for command, _ in calls] == [
+        ["logs", "--no-log-prefix", "--tail", "20"],
+        ["down", "--remove-orphans"],
+    ]
+    # Compose reads the file here too, so every variable has a value.
+    assert calls[1] == [[*compose, *calls[1][0][6:]], variables | {"TGS_DEVICES": "3", "TGS_VERSION": version}]
+    _, [*_, [command, variables]] = machine("start chat 5:1")  # a slice
+    assert command[3] == "tgs-chat-5-1" and (variables["TGS_DEVICES"], variables["TGS_PORT"]) == ("5:1", "9051")
+
+
+def test_list_shows_the_copies_of_tgs_and_every_gpu_in_use(machine, tmp_path):
+    _, [*_, [_, variables]] = machine("start chat 1,2")
+    labels = {f"tgs.{name[4:].lower()}": value for name, value in variables.items()}
+    state = {"Running": False, "StartedAt": "2027-01-15T09:00:00Z"}
+    by_hand = {"Config": {"Labels": {"tgs.deployment": "chat"}}, "State": state}
+    copies = json.dumps([{"Config": {"Labels": labels}, "State": state}, by_hand])
+    answers = {"ps": "aaa\nbbb\n", "inspect": copies, "nvidia-smi": "0, 2048\n1, 1024\n5, 1025\n"}
+    done, _ = machine("list", **answers)
+    [copy] = json.loads(done.stdout)["copies"]
+    assert copy == {
+        "deployment": "chat", "current": True, "devices": ["1", "2"], "port": 9010, "state": "stopped",
+        "started_at": "2027-01-15T09:00:00Z",
+    }  # fmt: skip
+    assert json.loads(done.stdout)["busy"] == ["0", "5"]
+    (tmp_path / "chat.yaml").write_text("services: {changed: {}}")
+    done, _ = machine("list", **answers)
+    assert not json.loads(done.stdout)["copies"][0]["current"]  # `tgs` replaces it
+    (tmp_path / "chat.yaml").unlink()
+    done, _ = machine("list", **answers)
+    assert not json.loads(done.stdout)["copies"][0]["current"]  # the other copies on the machine are still shown
+    done, calls = machine("start chat 0,2", **answers)
+    assert "0,2 is taken by a copy of chat" in done.stderr and not any("compose" in call for call, _ in calls)
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        None, "deploy chat", "list extra", 'start chat "0', "start chat", "start chat 0 extra", "start other 0",
+        "start chat 4", "start chat 0,4", "start chat 0,0", "start chat 5", "start chat 0; reboot",
+        "start chat $(id)", "stop other 0", "stop chat 4", "stop chat", "route chat 24 http://gpu-a:9000",
+    ],
+)  # fmt: skip
+def test_a_request_that_machine_json_does_not_cover_runs_nothing(machine, request_):
+    done, calls = machine(request_)
+    assert (done.returncode, done.stdout, calls) == (1, "", [])
+    assert done.stderr.startswith("tgs-machine: ")  # a refusal, not a crash
+
+
+def test_config_shows_the_version_of_each_file(machine):
+    _, [*_, [_, variables]] = machine("start chat 0")
+    done, _ = machine("config")
+    assert json.loads(done.stdout) == GPU_MACHINE | {"versions": {"chat": variables["TGS_VERSION"]}}
+
+
+def test_a_failed_command_gives_its_own_error_text(machine):
+    done, _ = machine("start chat 0", error="image pull failed")
+    assert (done.returncode, done.stdout) == (1, "") and "image pull failed" in done.stderr
+
+
+@pytest.fixture
+def router(machine, tmp_path, company, deployments):
+    (tmp_path / "routes").mkdir()
+    route = helper_settings(company, deployments)["router-1.internal"]["routes"]["chat-large"]
+    config = {"routes": {"chat-large": route}, "backends": ["gpu-a", "gpu-b"]}
+    return lambda request: machine(request, config)[0]
+
+
+def test_a_route_replaces_the_old_file_in_one_step(router, tmp_path):
+    file = tmp_path / "routes" / "chat-large.copies.yaml"
+    file.write_text("old")
+    with file.open() as reader:  # as Traefik might, in the middle of a read
+        assert router("route chat-large 48 http://gpu-a:9000 http://gpu-b:9010").returncode == 0
+        assert reader.read() == "old"
+    http = json.loads(file.read_text())["http"]
+    servers = http["services"]["chat-large-copies"]["loadBalancer"]["servers"]
+    assert servers == [{"url": "http://gpu-a:9000"}, {"url": "http://gpu-b:9010"}]
+    assert http["middlewares"]["chat-large-limit"]["inFlightReq"]["amount"] == 48
+    assert [path.name for path in file.parent.iterdir()] == [file.name]
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        "route other 24 http://gpu-a:9000", "route ../chat-large 24 http://gpu-a:9000", "route chat-large",
+        "route chat-large 0 http://gpu-a:9000", "route chat-large 24 http://elsewhere:9000",
+        "route chat-large 24 http://gpu-a:9000 http://elsewhere:9000", "list", "start chat 0",
+        "route chat-large 24 http://gpu-a:9000@elsewhere:80", "route chat-large 24 http://gpu-a:9000/path",
+    ],
+)  # fmt: skip
+def test_a_router_takes_only_its_own_routes_to_its_own_machines(router, tmp_path, request_):
+    done = router(request_)
+    assert (done.returncode, done.stdout) == (1, "") and done.stderr.startswith("tgs-machine: ")
+    assert not list((tmp_path / "routes").iterdir())

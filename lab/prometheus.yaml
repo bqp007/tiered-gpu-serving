@@ -1,10 +1,11 @@
 global: {scrape_interval: 5s, scrape_timeout: 3s}
 scrape_configs:
   - job_name: vllm
-    static_configs: [{targets: ["gpu-a:9000", "gpu-a:9001", "gpu-a:9002", "gpu-b:9000", "gpu-b:9001", "gpu-b:9002"]}]
-  - job_name: sleep-groups
-    static_configs: [{targets: ["gpu-c:9100"]}]
+    static_configs:
+      - targets: ["gpu-a:9000", "gpu-a:9010", "gpu-a:9020", "gpu-b:9000", "gpu-b:9010", "gpu-b:9020"]
+      - targets: ["gpu-c:9000", "gpu-c:9010", "gpu-c:9020", "gpu-c:9021"]
+      - targets: ["gpu-d:9000", "gpu-d:9010", "gpu-d:9020", "gpu-d:9021"]
   - job_name: gpus
-    static_configs: [{targets: ["gpu-a:9400", "gpu-b:9400", "gpu-c:9400"]}]
+    static_configs: [{targets: ["gpu-a:9400", "gpu-b:9400", "gpu-c:9400", "gpu-d:9400"]}]
   - job_name: routers
     static_configs: [{targets: ["router-1:8080", "router-2:8080"]}]
