@@ -1,134 +1,92 @@
 # tgs-machine
 
-`tgs-machine` is the only command the scaler's SSH key may run on a GPU machine or a router machine. It reads a
-request from `SSH_ORIGINAL_COMMAND`, checks it against a root-owned configuration file, performs it without a shell,
-and prints one JSON object on stdout. Errors go to stderr and exit with code 1.
+`tgs-machine` is the only command that the scaler's SSH key can run on a GPU machine or a router machine. The scaler
+gets no shell and no access to Docker, because whoever can use the Docker socket is root on the machine.
 
-It exists so the scaler does not need Docker socket access: anyone who can talk to the Docker socket can start a
-privileged container and so has root on the machine. The scaler's user `tgs` may only ask for the operations below,
-with the deployments, GPUs, ports and route names listed in `/etc/tiered-gpu-serving/machine.json`:
+It answers five requests, for the deployments, GPUs and routes that `machine.json` names, and prints one JSON object.
+Whoever has the key can start and stop those copies and change those copy lists, and nothing else.
 
-- `list` gives the running and stopped copies and the GPUs with more than 1024 MiB in use.
-- `start <deployment> <number> <gpu,gpu> <port>` starts one copy with Docker Compose.
-- `stop <deployment> <number>` stops one copy with Docker Compose.
-- `route <deployment> <limit> <url> [<url> ...]` writes the deployment's copy list for Traefik.
+| Request | On | What it does |
+| --- | --- | --- |
+| `list` | GPU machine | The copies, and the GPUs with more than 1024 MiB in use |
+| `start <deployment> <gpu,gpu>` | GPU machine | Starts one copy with `docker compose up` |
+| `stop <deployment> <first-gpu>` | GPU machine | Stops the copy that begins on this GPU |
+| `route <deployment> <limit> [<url> ...]` | Router machine | Writes the deployment's copy list for Traefik |
+| `config` | Both | `machine.json`, for `tgs check --connections` |
 
 ## Install
 
-Do these steps as root on each machine. `tgs-machine` needs only Python 3.9 or newer; it imports nothing outside
-the standard library.
+Do this as root on each machine. The program needs Python 3.9 or newer and nothing else.
 
-1. Create the unprivileged user `tgs` if it does not exist. Do not add it to the `docker` group.
-2. Install the script root-owned and executable:
+1. Create the user, without a password and outside the `docker` group:
 
    ```sh
-   sudo install -o root -g root -m 0755 machine-helper/tgs-machine /usr/local/sbin/tgs-machine
+   useradd --create-home --shell /bin/sh tgs
    ```
 
-3. Install the configuration root-owned, readable only by root and the helper:
+2. Install the program and its settings, owned by root:
 
    ```sh
-   sudo install -d -o root -g root -m 0755 /etc/tiered-gpu-serving
-   sudo install -o root -g root -m 0600 machine.json /etc/tiered-gpu-serving/machine.json
+   install -m 0755 tgs-machine /usr/local/sbin/tgs-machine
+   install -d /etc/tiered-gpu-serving
+   install -m 0600 machine.json /etc/tiered-gpu-serving/machine.json
    ```
 
-4. Allow only the scaler's SSH key to run the helper. In `~tgs/.ssh/authorized_keys` (owned by `tgs`, mode 0600,
-   directory `~tgs/.ssh` mode 0700) add one line:
+3. In `~tgs/.ssh/authorized_keys` (mode 0600, owned by `tgs`), limit the scaler's key to this one program:
 
    ```
    restrict,command="sudo /usr/local/sbin/tgs-machine" ssh-ed25519 AAAA... tgs-scaler
    ```
 
-5. Let `tgs` run the helper as root without a password and keep the request string across `sudo`. Put this in
-   `/etc/sudoers.d/tgs-machine` (owned by root, mode 0440), checked with `sudo visudo -cf /etc/sudoers.d/tgs-machine`:
+4. In `/etc/sudoers.d/tgs-machine` (mode 0440, checked with `visudo -cf`), let `tgs` run it as root:
 
    ```
    tgs ALL=(root) NOPASSWD: /usr/local/sbin/tgs-machine
    Defaults!/usr/local/sbin/tgs-machine env_keep += "SSH_ORIGINAL_COMMAND"
    ```
 
-6. Write `/etc/tiered-gpu-serving/machine.json` for the role of this machine, as shown below. The helper refuses
-   every request that asks for a deployment, GPU, port or route not named in this file.
+Then, on the scaler's machine, `tgs check --connections` tries every machine and names what is missing.
 
-Test from the scaler machine with `ssh tgs@<machine> list`.
+## machine.json
 
-### GPU machine
+[machine.example.json](machine.example.json) has the fields of both roles. A machine needs only those of its own.
 
-A GPU machine has the first three keys in `machine.json`:
+| Field | Role | Meaning |
+| --- | --- | --- |
+| `gpus` | GPU machine | The GPUs that `start` accepts |
+| `first_port` | GPU machine | A copy listens on `first_port` plus its first GPU: 9000 for GPU 0, 9001 for GPU 1 |
+| `compose_files` | GPU machine | Deployment and its compose file, owned by root |
+| `route_dir` | Router machine | The folder that Traefik watches |
+| `domain` | Router machine | `router.domain` of `company.yaml` |
+| `routes` | Router machine | The deployments whose copy list may change |
+| `backends` | Router machine | The GPU machines that a copy list may point to |
 
-```json
-{
-  "gpus": [0, 1, 2, 3],
-  "ports": [9000, 9099],
-  "compose_files": {
-    "chat-large": "/srv/models/chat-large/compose.yaml"
-  }
-}
-```
+## The compose file of a deployment
 
-It also needs:
-
-- Docker Engine with the Compose plugin, working as root (`docker ps` and `docker compose version`).
-- NVIDIA Container Toolkit, with `nvidia-smi` on root's `PATH` and the `nvidia` runtime registered in Docker.
-- One directory per configured deployment, for example `/srv/models/chat-large/`, containing `compose.yaml`. Keep
-  these files and directories owned by root and not writable by `tgs`, so the request cannot change what root runs.
-- The GPU numbers listed in `gpus` are the only ones `start` accepts. The two numbers in `ports` are the inclusive
-  allowed port range.
-
-### Router machine
-
-A router machine has the last four keys in `machine.json`:
-
-```json
-{
-  "route_dir": "/etc/traefik/routes",
-  "domain": "models.internal",
-  "routes": ["chat-large"],
-  "backends": ["gpu-a.internal", "gpu-b.internal"]
-}
-```
-
-`routes` lists the deployments whose copy list may be written, `backends` the machines that a copy list may point to.
-`domain` is `router.domain` of `company.yaml`. The helper builds the file itself from the request and writes it in one
-step, with mode 0600. `route_dir` must be the folder that Traefik watches ([router](../router/README.md)), writable by
-root only. No Docker or `nvidia-smi` is needed on the router.
-
-## Compose file for a deployment
-
-One deployment has one Compose file at the path set in `compose_files`. The helper runs it with project name
-`tgs-<deployment>-<number>` and adds four environment variables for Compose to substitute:
-
-- `TGS_DEPLOYMENT`: deployment name
-- `TGS_NUMBER`: copy number, 1 to 999
-- `TGS_GPUS`: comma-separated GPU indices chosen for this copy
-- `TGS_PORT`: port of this copy
-
-`stop` supplies valid harmless values for the same variables because Compose parses the file on `down` too.
-`restart: "no"` is required so that Docker never restarts a copy by itself; only the scaler starts and stops copies.
-
-This is a complete example for a vLLM deployment named `chat-large`, served on the host network:
+One file serves all copies of a deployment. `tgs-machine` sets `TGS_DEPLOYMENT`, `TGS_VERSION`, `TGS_GPUS` and
+`TGS_PORT` for each copy:
 
 ```yaml
 services:
   vllm:
     image: vllm/vllm-openai:v0.35.0
-    restart: "no"
+    restart: "no"          # only the scaler starts and stops copies
     runtime: nvidia
     network_mode: host
     environment:
       NVIDIA_VISIBLE_DEVICES: ${TGS_GPUS}
-    command:
-      - --model
-      - Qwen/Qwen3-32B
-      - --served-model-name
-      - ${TGS_DEPLOYMENT}
-      - --port
-      - "${TGS_PORT}"
-    labels:
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes: ["/srv/hf-cache:/root/.cache/huggingface"]
+    command: [Qwen/Qwen3-32B, --served-model-name, "${TGS_DEPLOYMENT}", --port, "${TGS_PORT}", --max-num-seqs, "24"]
+    labels:                # `list` finds the copies by these four labels
       tgs.deployment: ${TGS_DEPLOYMENT}
-      tgs.number: ${TGS_NUMBER}
+      tgs.version: ${TGS_VERSION}
       tgs.gpus: ${TGS_GPUS}
       tgs.port: ${TGS_PORT}
 ```
 
-Replace the image and model with your own. The four labels are how `list` recognises copies: a container with any of them missing is not reported as a copy.
+**To release a new model or new flags, change this file on every GPU machine.** `TGS_VERSION` is the file's checksum, so
+the scaler sees which copies are old and replaces them one at a time. A new version that does not start never replaces a
+running copy. The change needs one free GPU for the time of a copy start.
+
+A secret such as `HF_TOKEN` goes into `.env` beside the compose file, readable by root only.

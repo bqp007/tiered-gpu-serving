@@ -28,8 +28,8 @@ def traffic(*rps, in_progress=None):
 
 
 def test_a_minute_stays_active_for_ten_minutes_after_the_last_request():
-    active = active_minutes(traffic(1, *[0] * 12), idle_after=10)
-    assert active == [True] * 10 + [False] * 3
+    active = active_minutes(traffic(1, *[0] * 14, in_progress=[0, 0, 1, *[0] * 12]), idle_after=10)
+    assert active == [True] * 12 + [False] * 3
 
 
 def test_minutes_without_data_do_not_count_as_idle():
@@ -52,8 +52,9 @@ def test_ceiling_follows_the_forecast_and_never_falls_below_the_floor(deployment
     "rps, expected",
     [
         ([0.5] * 120, 2),  # no outage accepted
-        ([13.0] * 120, 4),  # 13 / 6 at 70% load → 3.1
-        ([0.5] * 60 + [8.0] * 60, 5),  # rises 7.5 RPS in one start: 7.5 / 6 in the spare 30% → 4.2
+        ([13.0] * 59 + [math.nan] + [13.0] * 90, 4),  # 13 / 6 at 70% load → 3.1; only a whole hour counts
+        ([8.0] * 60 + [0.5] * 60, 2),  # a fall is no rise
+        ([0.5] * 60 + [3.0, 5.5] + [8.0] * 58, 5),  # rises 7.5 RPS in one start: 7.5 / 6 in the spare 30% → 4.2
     ],
 )
 def test_floor_is_the_largest_of_the_counts(deployments, rps, expected):
@@ -66,25 +67,27 @@ def test_planned_floor_starts_one_copy_start_early_and_ends_with_its_window(depl
     chat = replace(deployments["chat-large"], copy_start_s=180, planned_floors=(window,))
     times = [start - timedelta(minutes=4), start - timedelta(minutes=3), window.end - timedelta(seconds=1), window.end]
     assert [floor_at(2, chat, t) for t in times] == [2, 4, 4, 2]
+    assert floor_at(5, chat, start) == 5
 
 
-QUIET = traffic(*[1.0] * 10, *[0.0] * 90)
+QUIET = traffic(*[1.0] * 41, *[0.0] * 59)  # idle in exactly half of the minutes
 BUSY = traffic(*[1.0] * 100)
 
 
 @pytest.mark.parametrize(
     "history, changes, tier",
     [
-        (QUIET, {}, 3),
-        (BUSY, {}, 2),  # never idle, 1.1 GB fits a slice
-        (QUIET, {"needs_isolation": True}, 2),
-        (QUIET, {"engine": "other"}, 2),
-        (QUIET, {"accepted_wait_s": 0.1}, 2),  # wake estimate 0.3 s
-        (QUIET, {"outage_accepted": False}, 2),
-        (QUIET, {"capacity": Capacity(1, 16)}, 2),  # its peak fills one copy
-        (BUSY, {"weights_gb": 30.0}, 1),  # half of the largest slice is 20 GB
-        (BUSY, {"gpus_per_copy": 2}, 1),
-        (traffic(), {"new": True}, 3),
+        (QUIET, {}, "sleep_group"),
+        (BUSY, {}, "slice"),  # never idle, 1.1 GB fits a slice
+        (QUIET, {"needs_isolation": True}, "slice"),
+        (QUIET, {"engine": "other"}, "slice"),
+        (QUIET, {"accepted_wait_s": 0.1}, "slice"),  # wake estimate 0.3 s
+        (QUIET, {"outage_accepted": False}, "slice"),
+        (QUIET, {"capacity": Capacity(1, 16)}, "slice"),  # its peak fills one copy
+        (BUSY, {"weights_gb": 20.0}, "slice"),  # half of the largest slice
+        (BUSY, {"weights_gb": 20.1}, "whole_gpu"),
+        (QUIET, {"gpus_per_copy": 2}, "whole_gpu"),
+        (traffic(), {"new": True}, "sleep_group"),
         (traffic(), {}, None),
         (QUIET, {"outage_accepted": None}, None),
     ],
@@ -98,7 +101,10 @@ def test_placement_rule(company, deployments, history, changes, tier):
 def test_a_missing_input_that_cannot_change_the_tier_is_not_asked_for(company, deployments):
     record = replace(deployments["search-rerank"], needs_isolation=True, capacity=None)
     suggestion = suggest_tier(record, QUIET, company.gpu_types[record.gpu_type], company.placement, LOAD)
-    assert (suggestion.tier, suggestion.missing) == (2, [])
+    assert (suggestion.tier, suggestion.missing) == ("slice", [])
+    record = replace(record, weights_gb=None)
+    suggestion = suggest_tier(record, BUSY, company.gpu_types[record.gpu_type], company.placement, LOAD)
+    assert suggestion.missing == ["weights_gb"]
 
 
 def test_headroom_needs_room_on_one_machine_of_the_right_type():

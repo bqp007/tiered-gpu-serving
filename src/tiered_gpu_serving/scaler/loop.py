@@ -6,43 +6,50 @@ import dataclasses
 import fcntl
 import json
 import time
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from .. import rules
+from .. import prometheus, rules
 from ..prometheus import PrometheusError
-from ..settings import Company, Deployment, SettingsError, load_company, load_deployments
-from . import history
+from ..settings import Company, ScaledDeployment, SettingsError, load_company, load_deployments, scaled
 from .decide import Load, Plan, decide
 from .observe import MachineError, NotSure, Observer
 
 ROUND_S = 60
 FLOORS_EVERY = timedelta(weeks=1)
+ReadTraffic = Callable[[Company, Iterable[str], datetime, datetime], dict[str, rules.Traffic]]
 
 
 class Scaler:
-    def __init__(self, config: Path, observer: Observer):
-        self._config, self._observer = config, observer
+    def __init__(self, config: Path, observer: Observer, read_traffic: ReadTraffic = prometheus.traffic):
+        self._config, self._observer, self._read_traffic = config, observer, read_traffic
         self._floors: dict[str, rules.Floor] = {}
-        self._floors_at: datetime | None = None
+        self._floors_at = datetime.min.replace(tzinfo=UTC)
+        self._floors_for: dict[str, ScaledDeployment] = {}  # the records they were measured for
         self._last_entry: dict | None = None
 
     def round(self, now: datetime) -> dict | None:
         """One minute. Returns what to log; None when nothing changed."""
         try:
             company = load_company(self._config / "company.yaml")
-            deployments = load_deployments(self._config / "deployments.yaml", company)
+            deployments = scaled(load_deployments(self._config / "deployments.yaml", company))
             if company.scaler.mode == "pause":
                 return self._new({"mode": "pause"})
-            floors = self._current_floors(company, deployments, now)
             fleet = self._observer.fleet(company, now)
-        except (SettingsError, PrometheusError, NotSure) as error:
+        except (SettingsError, NotSure) as error:
             return self._new({"no action": str(error)})
         entry: dict = {"mode": company.scaler.mode}
         try:
+            self._measure_floors(company, deployments, now)
+        except PrometheusError as error:  # the floors measured before stay
+            entry["metrics"] = str(error)
+        loads: dict[str, Load] = {}
+        try:
             loads = self._loads(company, deployments, now)
-        except PrometheusError as error:
-            loads, entry["metrics"] = {}, str(error)
+        except PrometheusError as error:  # no copy is removed, and failed ones are replaced up to the floors
+            entry["metrics"] = str(error)
+        floors = {name: rules.floor_at(self._floor(d), d, now) for name, d in deployments.items()}
         plan = decide(company, deployments, floors, loads, fleet)
         if company.scaler.mode == "act":
             entry["actions"] = self._act(company, plan)
@@ -58,17 +65,22 @@ class Scaler:
         self._last_entry = entry
         return entry
 
-    def _current_floors(self, company: Company, deployments: dict[str, Deployment], now: datetime) -> dict[str, int]:
-        names = set(company.scaler.deployments)
-        if self._floors_at is None or now - self._floors_at >= FLOORS_EVERY or names != set(self._floors):
-            self._floors = history.measured_floors(company, deployments, now)
-            self._floors_at = now
-        return {name: rules.floor_at(floor.copies, deployments[name], now) for name, floor in self._floors.items()}
+    def _measure_floors(self, company: Company, deployments: dict[str, ScaledDeployment], now: datetime) -> None:
+        if deployments != self._floors_for or now - self._floors_at >= FLOORS_EVERY:
+            past = self._read_traffic(company, deployments, now - timedelta(company.placement.history_days), now)
+            load = company.scaler.add_at_load
+            self._floors = {n: rules.measured_floor(d, past[n], load) for n, d in deployments.items()}
+            self._floors_for, self._floors_at = deployments, now
 
-    def _loads(self, company: Company, deployments: dict[str, Deployment], now: datetime) -> dict[str, Load]:
+    def _floor(self, d: ScaledDeployment) -> int:
+        """The last measured one, or the least when none was measured for this record."""
+        return self._floors[d.name].copies if self._floors_for.get(d.name) == d else rules.least_copies(d)
+
+    def _loads(self, company: Company, deployments: dict[str, ScaledDeployment], now: datetime) -> dict[str, Load]:
         end = now.replace(second=0, microsecond=0)
-        past = history.traffic(company, end - timedelta(minutes=company.scaler.remove_after_minutes), end)
-        return {name: history.load(history.demands(deployments[name], traffic)) for name, traffic in past.items()}
+        start = end - timedelta(minutes=company.scaler.remove_after_minutes)
+        past = self._read_traffic(company, deployments, start, end)
+        return {name: Load.of(past[name].demands(d.capacity)) for name, d in deployments.items()}
 
     def _act(self, company: Company, plan: Plan) -> list[dict]:
         results = []

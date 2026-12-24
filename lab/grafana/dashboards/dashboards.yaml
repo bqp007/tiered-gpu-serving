@@ -1,0 +1,3 @@
+apiVersion: 1
+providers:
+  - {name: tiered-gpu-serving, type: file, options: {path: /dashboards}}

@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Stands in for `vllm serve` where there is no GPU: the same paths, metrics and sleep calls, but no model.
+
+An answer has 20 parts over `hold_s` seconds. As in vLLM, `--max-num-seqs` requests run and the others wait.
+Changes of state go to FAKE_VLLM_DIR/events.log. Files in that folder cause a fault on purpose:
+<name>.fail_wake, <name>.hang_sleep, and broken-<machine>-<gpu>, on which no copy starts.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+DIR = Path(os.environ["FAKE_VLLM_DIR"])
+ARGS = sys.argv[1:]
+NAME = ARGS[ARGS.index("--served-model-name") + 1]
+PORT = int(ARGS[ARGS.index("--port") + 1])
+HOST = ARGS[ARGS.index("--host") + 1] if "--host" in ARGS else "0.0.0.0"
+MACHINE = os.uname().nodename
+SLEEP_CALLS = "--enable-sleep-mode" in ARGS and os.environ.get("VLLM_SERVER_DEV_MODE") == "1"
+HOLD_S = float(os.environ.get("FAKE_HOLD_S", "0"))
+BUCKETS = (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, float("inf"))
+
+asleep = threading.Event()
+lock = threading.Lock()
+places = threading.Semaphore(int(ARGS[ARGS.index("--max-num-seqs") + 1]) if "--max-num-seqs" in ARGS else 256)
+count = {"running": 0, "waiting": 0, "done": 0}
+first_token_s: list[float] = []
+
+
+def event(what: str) -> None:
+    with open(DIR / "events.log", "a") as log:
+        log.write(json.dumps({"member": NAME, "machine": MACHINE, "event": what, "pid": os.getpid()}) + "\n")
+
+
+def add(**changes: int) -> None:
+    with lock:
+        for name, change in changes.items():
+            count[name] += change
+
+
+def metrics() -> str:
+    label = f'model_name="{NAME}"'
+    with lock:
+        lines = [
+            "# TYPE vllm:num_requests_running gauge",
+            f"vllm:num_requests_running{{{label}}} {count['running']}.0",
+            "# TYPE vllm:num_requests_waiting gauge",
+            f"vllm:num_requests_waiting{{{label}}} {count['waiting']}.0",
+            "# TYPE vllm:request_success_total counter",
+            f"vllm:request_success_total{{{label}}} {count['done']}.0",
+            "# TYPE vllm:time_to_first_token_seconds histogram",
+        ]
+        for bucket in BUCKETS:
+            edge = "+Inf" if bucket == float("inf") else bucket
+            below = sum(value <= bucket for value in first_token_s)
+            lines.append(f'vllm:time_to_first_token_seconds_bucket{{{label},le="{edge}"}} {below}.0')
+        lines.append(f"vllm:time_to_first_token_seconds_count{{{label}}} {len(first_token_s)}.0")
+        lines.append(f"vllm:time_to_first_token_seconds_sum{{{label}}} {sum(first_token_s)}")
+    return "\n".join(lines) + "\n"
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def answer(self, status: int, body: dict | str) -> None:
+        data = (body if isinstance(body, str) else json.dumps(body)).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain" if isinstance(body, str) else "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self) -> None:
+        if self.path == "/health":
+            self.answer(200, {})
+        elif self.path == "/metrics":
+            self.answer(200, metrics())
+        elif self.path == "/is_sleeping" and SLEEP_CALLS:
+            self.answer(200, {"is_sleeping": asleep.is_set()})
+        else:
+            self.answer(404, {})
+
+    def do_POST(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        if self.path.split("?")[0] == "/sleep" and SLEEP_CALLS:
+            if (DIR / f"{NAME}.hang_sleep").exists():
+                time.sleep(3600)
+            event("asleep")
+            asleep.set()
+            self.answer(200, {})
+        elif self.path == "/wake_up" and SLEEP_CALLS:
+            if (DIR / f"{NAME}.fail_wake").exists():
+                self.answer(500, {})
+                return
+            if asleep.is_set():
+                asleep.clear()
+                event("awake")
+            self.answer(200, {})
+        elif self.path.startswith("/v1/"):
+            event("request-while-asleep" if asleep.is_set() else "request")
+            self.generate(body)
+            event("answer")
+        else:
+            self.answer(404, {})
+
+    def generate(self, body: dict) -> None:
+        came = time.monotonic()
+        add(waiting=1)
+        with places:
+            add(waiting=-1, running=1)
+            try:
+                hold_s = body.get("hold_s", HOLD_S)
+                if not body.get("stream"):
+                    time.sleep(hold_s)
+                    self.answer(200, {"model": NAME, "machine": MACHINE})
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                for part in range(20):
+                    self.part(f"data: {json.dumps({'model': NAME, 'machine': MACHINE, 'part': part})}\n\n")
+                    if part == 0:
+                        with lock:
+                            first_token_s.append(time.monotonic() - came)
+                    time.sleep(hold_s / 20)
+                self.part("data: [DONE]\n\n")
+                self.part("")
+            finally:
+                add(running=-1, done=1)
+
+    def part(self, text: str) -> None:
+        self.wfile.write(f"{len(text):x}\r\n{text}\r\n".encode())
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 256
+
+
+gpus = os.environ.get("NVIDIA_VISIBLE_DEVICES", "").split(",")
+if any((DIR / f"broken-{MACHINE}-{gpu}").exists() for gpu in gpus):
+    sys.exit("RuntimeError: CUDA error: uncorrectable ECC error encountered")
+event("started")
+if SLEEP_CALLS:
+    engine = subprocess.Popen(["sleep", "3600"])  # as vLLM's engine: it outlives a killed parent
+    (DIR / f"{NAME}.engine").write_text(str(engine.pid))
+time.sleep(float(os.environ.get("FAKE_START_S", "0")))
+print(f"{NAME}: ready on port {PORT}", flush=True)
+Server((HOST, PORT), Handler).serve_forever()

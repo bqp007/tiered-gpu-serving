@@ -1,0 +1,18 @@
+# The compose file of the example in machine-helper/README.md, with the stand-in for vLLM and without `runtime: nvidia`.
+services:
+  vllm:
+    image: lab-vllm
+    restart: "no"
+    network_mode: host
+    environment:
+      NVIDIA_VISIBLE_DEVICES: ${TGS_GPUS}
+      FAKE_VLLM_DIR: /state
+      FAKE_HOLD_S: "2"
+      FAKE_START_S: "15"
+    volumes: ["/state:/state"]
+    command: [serve, Qwen/Qwen3-32B, --served-model-name, "${TGS_DEPLOYMENT}", --port, "${TGS_PORT}", --max-num-seqs, "8"]
+    labels:
+      tgs.deployment: ${TGS_DEPLOYMENT}
+      tgs.version: ${TGS_VERSION}
+      tgs.gpus: ${TGS_GPUS}
+      tgs.port: ${TGS_PORT}

@@ -3,6 +3,7 @@
 import http.server
 import json
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -13,10 +14,10 @@ from pathlib import Path
 
 import pytest
 
-from tiered_gpu_serving.router import route_file
-from tiered_gpu_serving.scaler.observe import Observer
+from tiered_gpu_serving.scaler.observe import _copy_lists, _healthy_urls, http_get
+from tiered_gpu_serving.sleepgroup import route_file
 
-IMAGE = "traefik:v3.8"
+IMAGE = "traefik:v3.8.3"  # as in router/compose.yaml
 HELPER = Path(__file__).parent.parent / "machine-helper" / "tgs-machine"
 STATIC = Path(__file__).parent.parent / "router" / "traefik.yaml"
 
@@ -25,9 +26,13 @@ def _docker(*args):
     return subprocess.run(["docker", *args], capture_output=True, text=True)
 
 
+def _no_image() -> bool:
+    return shutil.which("docker") is None or _docker("image", "inspect", IMAGE).returncode != 0
+
+
 pytestmark = [
     pytest.mark.integration,
-    pytest.mark.skipif(_docker("image", "inspect", IMAGE).returncode != 0, reason=f"needs Docker and {IMAGE}"),
+    pytest.mark.skipif(_no_image(), reason=f"needs Docker and {IMAGE}"),
 ]
 
 
@@ -73,6 +78,10 @@ def traefik(tmp_path):
     _docker("stop", "-t", "1", container)
 
 
+def rawdata(api):
+    return json.loads(http_get(f"{api}/api/rawdata") or "{}")  # nothing while it starts
+
+
 def post(url, host, path="/v1/completions"):
     request = urllib.request.Request(url + path, b"{}", {"Host": host, "Authorization": "Bearer client"})
     try:
@@ -104,12 +113,12 @@ def test_traefik_follows_the_copy_list_and_answers_the_excess_with_429(traefik, 
     urls = [f"http://host.docker.internal:{server.server_port}" for server in backends]
 
     def seen():
-        return (Observer()._routes(api) or {}).get("chat")
+        return _copy_lists(rawdata(api)).get("chat")
 
     route(routes, "chat", 2, urls[0])
     wait_for(lambda: seen() and seen().urls == {urls[0]})
     assert seen().limit == 2
-    wait_for(lambda: seen().up == {urls[0]})
+    wait_for(lambda: urls[0] in _healthy_urls(rawdata(api)))
     assert post(web, "chat.models.test")[1]["copy"] == backends[0].server_port
     assert post(web, "chat.models.test", "/sleep")[0] == 404  # vLLM's sleep calls are not reachable
     assert post(web, "other.models.test")[0] == 404
@@ -124,10 +133,14 @@ def test_traefik_follows_the_copy_list_and_answers_the_excess_with_429(traefik, 
     wait_for(lambda: seen().urls == {urls[1]})
     assert post(web, "chat.models.test")[1]["copy"] == backends[1].server_port
 
+    route(routes, "chat", 2, "")  # no copy is left
+    wait_for(lambda: seen().urls == set())
+    assert post(web, "chat.models.test")[0] == 503
+
 
 def test_a_sleep_group_member_gets_its_own_key_whatever_the_client_sends(traefik, backends):
     routes, web, api = traefik
     url = f"http://host.docker.internal:{backends[0].server_port}"
     (routes / "small.yaml").write_text(route_file("small", "models.test", url, "sk-small"))
-    wait_for(lambda: "small" in (Observer()._routes(api) or {}))
+    wait_for(lambda: "small" in _copy_lists(rawdata(api)))
     assert post(web, "small.models.test")[1]["key"] == "Bearer sk-small"

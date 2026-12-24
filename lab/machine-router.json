@@ -1,0 +1,6 @@
+{
+  "route_dir": "/etc/traefik/routes",
+  "domain": "models.lab",
+  "routes": ["chat-large"],
+  "backends": ["gpu-a", "gpu-b"]
+}

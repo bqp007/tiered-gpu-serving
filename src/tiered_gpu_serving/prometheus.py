@@ -1,16 +1,23 @@
-"""The two calls of Prometheus' HTTP API that this project needs."""
+"""What this project reads from Prometheus."""
 
 from __future__ import annotations
 
 import json
 import math
+import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from http.client import HTTPException
+from pathlib import Path
+
+from .rules import Traffic
+from .settings import Company, Prometheus
 
 MINUTE = timedelta(minutes=1)
+TIMEOUT_S = 30
 _MAX_POINTS = 10_000  # Prometheus refuses more than 11,000 points per series in one answer
 
 
@@ -19,19 +26,12 @@ class PrometheusError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class Sample:
-    labels: dict[str, str]
-    value: float
-
-
-@dataclass(frozen=True)
 class Client:
-    url: str
-    timeout_s: float = 30
+    source: Prometheus
 
-    def query(self, expr: str) -> list[Sample]:
-        result = self._get("query", {"query": expr})
-        return [Sample(r["metric"], float(r["value"][1])) for r in result]
+    def now(self, expr: str, *labels: str) -> dict[tuple[str, ...], float]:
+        """The latest value of each series, by its values of `labels`."""
+        return {_labels(r, labels, expr): float(r["value"][1]) for r in self._get("query", {"query": expr})}
 
     def per_minute(self, expr: str, label: str, start: datetime, end: datetime) -> dict[str, list[float]]:
         """One value per minute from start to end, per value of `label`; nan where there is no data."""
@@ -47,21 +47,39 @@ class Client:
                 "step": 60,
             }
             for r in self._get("query_range", params):
-                name = r["metric"].get(label)
-                if name is None:
-                    raise PrometheusError(f"no label {label!r} in the result of: {expr}")
+                [name] = _labels(r, (label,), expr)
                 values = series.setdefault(name, [math.nan] * minutes)
                 for time, value in r["values"]:
                     values[first + round((time - chunk_start.timestamp()) / 60)] = float(value)
         return series
 
     def _get(self, call: str, params: dict[str, object]) -> list[dict]:
-        url = f"{self.url.rstrip('/')}/api/v1/{call}?{urllib.parse.urlencode(params)}"
+        url = self.source.url.rstrip("/")
+        request = urllib.request.Request(f"{url}/api/v1/{call}?{urllib.parse.urlencode(params)}")
         try:
-            with urllib.request.urlopen(url, timeout=self.timeout_s) as response:
+            if self.source.token_file:  # read each time, so that a new token needs no restart
+                request.add_header("Authorization", f"Bearer {Path(self.source.token_file).read_text().strip()}")
+            with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
                 answer = json.load(response)
+        except urllib.error.HTTPError as error:  # the body says what is wrong with the query
+            raise PrometheusError(f"{url}: {error}: {error.read().decode(errors='replace')[:500]}") from error
         except (OSError, HTTPException, ValueError) as error:
-            raise PrometheusError(f"{self.url}: {error}") from error
-        if answer.get("status") != "success":
-            raise PrometheusError(f"{self.url}: {answer.get('error', answer)}")
+            raise PrometheusError(f"{url}: {error}") from error
         return answer["data"]["result"]
+
+
+def _labels(result: dict, labels: tuple[str, ...], expr: str) -> tuple[str, ...]:
+    try:
+        return tuple(result["metric"][label] for label in labels)
+    except KeyError as error:
+        raise PrometheusError(f"no label {error} in the result of: {expr}") from error
+
+
+def traffic(company: Company, names: Iterable[str], start: datetime, end: datetime) -> dict[str, Traffic]:
+    """Per deployment, one value per minute; nan throughout for one that Prometheus does not know."""
+    source = company.prometheus
+    client = Client(source)
+    rps = client.per_minute(source.queries.requests_per_second, source.deployment_label, start, end)
+    busy = client.per_minute(source.queries.requests_in_progress, source.deployment_label, start, end)
+    unknown = [math.nan] * (int((end - start) / MINUTE) + 1)
+    return {name: Traffic(rps.get(name, unknown), busy.get(name, unknown)) for name in names}

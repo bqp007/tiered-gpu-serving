@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stands in for `nvidia-smi --query-gpu=index,memory.used`: a GPU with a running copy, or with a file
+# /state/used-<machine>-<gpu> (someone else's work), has 70000 MiB in use.
+copies=$(docker ps --filter label=tgs.deployment --format '{{.Label "tgs.gpus"}}' | tr ',\n' '  ')
+for gpu in 0 1 2; do
+    used=1
+    case " $copies " in *" $gpu "*) used=70000 ;; esac
+    if [ -e "/state/used-$(hostname)-$gpu" ]; then used=70000; fi
+    echo "$gpu, $used"
+done

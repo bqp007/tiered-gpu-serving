@@ -1,0 +1,9 @@
+groups:
+  - name: small-models
+    machine: gpu-c
+    gpu: 0
+    ram_gb: 96
+    port: 8080
+    metrics_port: 9100
+    image: sleep-group:lab
+    member_cap_gb: {search-rerank: 30, chat-small: 30, docs-writer: 40}  # 77 GB: two are awake at a time

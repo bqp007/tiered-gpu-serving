@@ -2,6 +2,7 @@
 
 prometheus:
   url: http://prometheus.internal:9090
+  # token_file: /etc/tiered-gpu-serving/prometheus-token  # where Prometheus asks for a bearer token
   deployment_label: model_name  # the label that holds the deployment's name (vLLM: --served-model-name)
   machine_label: Hostname       # labels of the DCGM exporter; its values are the machine names used here
   gpu_label: gpu
@@ -31,10 +32,10 @@ machines:
   gpu-c: {address: gpu-c.internal, gpu_type: A100-80GB, gpus: 8}  # no scaler_gpus: the scaler never touches it
 
 placement:
-  wake_estimates:  # used until a wake time is measured on your GPUs
-    - {weights_gb_up_to: 2, seconds: 0.3}
-    - {weights_gb_up_to: 10, seconds: 1}
-    - {weights_gb_up_to: 40, seconds: 6}
+  wake_estimates:  # until a wake time is measured on your GPUs. These: an A100, when another member must sleep first
+    - {weights_gb_up_to: 2, seconds: 1.5}
+    - {weights_gb_up_to: 10, seconds: 3}
+    - {weights_gb_up_to: 40, seconds: 5}
 
 scaler:
   mode: dry_run  # pause: the kill switch; dry_run: log only; act: start and stop copies

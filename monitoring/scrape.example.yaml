@@ -1,0 +1,23 @@
+# What Prometheus reads. Add these jobs to its scrape_configs. All addresses are examples.
+# Every metric that `company.yaml` names comes from the first three jobs.
+scrape_configs:
+  - job_name: vllm  # one target per GPU that a copy may use: first_port + GPU. A port without a copy is "down".
+    static_configs:
+      - targets:
+          - gpu-a.internal:9000
+          - gpu-a.internal:9001
+          - gpu-a.internal:9002
+          - gpu-a.internal:9003
+          - gpu-b.internal:9000
+          - gpu-b.internal:9001
+          - gpu-b.internal:9002
+          - gpu-b.internal:9003
+
+  - job_name: sleep-groups  # metrics_port of each group, with the vLLM metrics of all its members
+    static_configs: [{targets: ["gpu-c.internal:8101"]}]
+
+  - job_name: gpus  # NVIDIA's DCGM exporter
+    static_configs: [{targets: ["gpu-a.internal:9400", "gpu-b.internal:9400", "gpu-c.internal:9400"]}]
+
+  - job_name: routers  # Traefik: answers per deployment and status code, and how long clients waited
+    static_configs: [{targets: ["router-1.internal:8080", "router-2.internal:8080"]}]

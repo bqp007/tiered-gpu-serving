@@ -6,7 +6,8 @@ with requests in progress never does, and the awake members' memory caps always 
 
 ## Set up a group
 
-1. Build the image. It is the vLLM image plus llama-swap and a patched `vllm-wrapper`:
+1. Build the image. It is the vLLM image plus llama-swap and [member](member.go), a small program that wakes, starts and
+   stops one vLLM server:
 
    ```sh
    docker build -t sleep-group:v1 sleep-group
@@ -19,40 +20,45 @@ with requests in progress never does, and the awake members' memory caps always 
    tgs sleep-group small-models
    ```
 
-   The command refuses a group whose members cannot fit the GPU or the RAM.
+   The command refuses a group that does not fit. It counts, for each member, 2 GB of GPU memory while it sleeps, and
+   10 GB of system RAM on top of its weights. Both come from the [benchmark](../benchmarks/README.md) and are settings
+   in `company.yaml` (`placement.sleeping_memory_gb`, `placement.server_ram_gb`). The seven measured models kept 0.8 to
+   4.0 GB, 1.8 GB on average. Raise the first value to 4 when most members have a hybrid architecture, as Qwen3.5 and
+   Qwen3.6 do.
 
 3. Copy `out/sleep-groups/small-models/machine/` to the GPU machine and start it:
 
    ```sh
-   MODEL_CACHE=/srv/hf-cache docker compose up -d
+   echo 'MODEL_CACHE=/srv/hf-cache' > .env
+   docker compose up -d
    docker compose logs -f    # "warm-up <member>: ready after ... s", one member after the other
    ```
 
 4. Copy `out/sleep-groups/small-models/router/*.yaml` to `/etc/traefik/routes` on both
    [router machines](../router/README.md).
 
-To add a member, edit `groups.yaml`, run `tgs sleep-group` again and restart the group. The members already there keep
-their keys. All members of the group are down until they have started again.
+**To change the group, edit `groups.yaml`, run `tgs sleep-group` again, copy the files again and run
+`docker compose up -d`.** The running group takes over a new list of members without a restart: requests in progress
+get 30 s to end, new and changed members warm up, and all keys stay. Only a new GPU, port or image restarts the
+container. Do it at a quiet time, because a request that waits for a wake at that moment gets an error. When a
+deployment ends for good, delete its file from `/etc/traefik/routes` on both router machines too.
 
-`auth.yaml`, `warm-up.json` and the router files hold keys: they are written readable by their owner only.
-
-Docker opens the group's port past the machine's own firewall rules. To limit it to the router machines, add the rule
-to Docker's `DOCKER-USER` chain.
-
-## The patch
-
-`vllm-wrapper.patch` closes four gaps in the wrapper of llama-swap v286:
-
-| Gap | With the patch |
+| What | How |
 | --- | --- |
-| A failed wake is only logged, and requests then reach a sleeping server | The wrapper opens only after `/is_sleeping` reports awake. When the wake fails or passes `--sleep-timeout`, it stops vLLM, so that no GPU memory stays held |
-| When vLLM dies, the wrapper stays up and returns errors | The wrapper ends, and llama-swap starts the member on its next request |
-| A sleep call that hangs keeps the GPU memory | Past `--sleep-timeout`, the wrapper stops vLLM |
-| llama-swap waits 10 s after each sleep, because the sleeping vLLM holds the wrapper's output open | With `--log-file`, vLLM has its own output |
+| Models that are private or need a licence | Put `HF_TOKEN` in `.env`, beside `MODEL_CACHE` |
+| Clients that must show a key | List the member in `clients_send_key`. Its key is in `auth.yaml` |
+| Metrics | Prometheus scrapes `metrics_port`: one page with the vLLM metrics of all members |
+| Firewall | Docker opens published ports past the machine's own rules. Limit `port` to the routers and `metrics_port` to Prometheus in Docker's `DOCKER-USER` chain |
+| Secrets | `auth.yaml`, `warm-up.json` and the router files hold keys and are readable by their owner only |
 
-## Tested
+## How a request wakes a member
 
-- With the real llama-swap, the patched wrapper and a program that stands in for vLLM: members take turns within the
-  memory limit, a busy member is never put to sleep, and a killed server, a failed wake and a hung sleep each recover.
-  A wake that first puts another member to sleep added 0.3 s; before the patch, 10.3 s.
-- Not yet on a GPU: the image, real wake times, and several vLLM servers starting on one GPU.
+![llama-swap decides who may be awake. For a sleeping member it first puts others to sleep, then starts `member serve`, which wakes vLLM and opens the member's port only when vLLM is awake.](../docs/sleep-group.svg)
+
+llama-swap can only start and stop programs. `member` makes a sleeping vLLM look like one:
+
+| llama-swap | `member` | When it goes wrong |
+| --- | --- | --- |
+| starts a model | `member serve` wakes the member's vLLM, or starts it the first time. It opens the port when vLLM is awake, then passes all bytes on | A wake that fails or takes more than 30 s: vLLM is stopped, and the next request starts it again |
+| stops a model | `member sleep` waits for the last requests, then puts vLLM to sleep | A sleep that takes more than 30 s: vLLM is stopped, so that its GPU memory is free |
+| sees that a model ended | `member serve` ends when its vLLM ends | The next request starts it again |

@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import math
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 from urllib.parse import urlsplit
 
 from .. import rules
-from ..settings import Company, Deployment
+from ..settings import Company, ScaledDeployment
+
+LATEST_MINUTES = 3  # an older last value counts as missing
+
 
 # --- What the scaler sees ---------------------------------------------------
 
@@ -17,13 +21,12 @@ from ..settings import Company, Deployment
 @dataclass(frozen=True)
 class Copy:
     deployment: str
-    number: int
     machine: str
-    gpus: tuple[int, ...]
-    port: int
+    gpus: tuple[int, ...]  # the first one identifies the copy on its machine
     url: str
     state: Literal["ready", "starting", "failed"]
     in_progress: float | None = None  # requests inside it; None: it did not answer this minute
+    current: bool = True  # False: its compose file has changed since it started
 
 
 @dataclass(frozen=True)
@@ -32,7 +35,6 @@ class Route:
 
     urls: frozenset[str]
     limit: int | None  # requests in progress
-    up: frozenset[str] = field(default=frozenset(), compare=False)  # the URLs that pass Traefik's health check
 
 
 @dataclass(frozen=True)
@@ -40,10 +42,10 @@ class Fleet:
     copies: tuple[Copy, ...]  # on the machines that answer
     free_gpus: Mapping[str, tuple[int, ...]]  # per machine that answers: its unused scaler_gpus
     unsure: frozenset[str]  # machines that missed a check, but not enough of them to count as failed
+    failed: frozenset[str]  # machines that missed enough of them
     routes: tuple[Mapping[str, Route] | None, ...]  # per Traefik instance; None: it did not answer
-
-    def listed_urls(self, deployment: str) -> set[str]:
-        return {url for routes in self.routes if routes and deployment in routes for url in routes[deployment].urls}
+    reached: frozenset[str] = frozenset()  # listed URLs whose health check in Traefik is good
+    doubtful_gpus: frozenset[tuple[str, int]] = frozenset()  # machine and GPU where a copy did not start
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,15 @@ class Load:
 
     now: float | None = None
     highest: float | None = None  # of the last remove_after_minutes
+
+    @staticmethod
+    def of(window: Sequence[float]) -> Load:
+        """The load at the end of a window of demands. A gap in the window blocks a removal, not an addition."""
+        recent = [v for v in window[-LATEST_MINUTES:] if not math.isnan(v)]
+        earlier = window[:-LATEST_MINUTES]
+        if not recent:
+            return Load()
+        return Load(recent[-1], None if any(map(math.isnan, earlier)) else max([*earlier, *recent]))
 
 
 # --- What it does -----------------------------------------------------------
@@ -68,28 +79,26 @@ class SetRoute:
 @dataclass(frozen=True)
 class Start:
     deployment: str
-    number: int
     machine: str
     gpus: tuple[int, ...]
-    port: int
     reason: str
 
 
 @dataclass(frozen=True)
 class Stop:
     deployment: str
-    number: int
     machine: str
+    gpu: int  # the copy's first one
     reason: str
 
 
 Action = SetRoute | Start | Stop
 
 
-@dataclass
+@dataclass(frozen=True)
 class Plan:
-    actions: list[Action] = field(default_factory=list)
-    no_room: Counter[str] = field(default_factory=Counter)  # deployment → copies it needs and cannot get
+    actions: list[Action]
+    no_room: Counter[str]  # deployment → copies it needs and cannot get
 
 
 # --- The decision -----------------------------------------------------------
@@ -99,7 +108,7 @@ class Plan:
 class _Missing:
     """One copy to start. The order of the fields is the order in which missing copies are placed."""
 
-    rank: int  # 0: covered floor, 1: other floor, 2: above the floor
+    rank: int  # 0: covered floor, 1: other floor, 2: above the floor, 3: replaces an old version
     priority: int
     above_floor: int
     deployment: str
@@ -109,43 +118,54 @@ class _Missing:
 
 def decide(
     company: Company,
-    deployments: Mapping[str, Deployment],
+    deployments: Mapping[str, ScaledDeployment],
     floors: Mapping[str, int],
     loads: Mapping[str, Load],
     fleet: Fleet,
 ) -> Plan:
-    plan = Plan()
-    repairs: list[Stop] = []
-    drained: list[Stop] = []
+    changes: list[Action] = []
+    repairs: list[Action] = []
+    drained: list[Action] = []
     missing: list[_Missing] = []
-    for name in company.scaler.deployments:
-        deployment, load = deployments[name], loads.get(name, Load())
+    for name, deployment in deployments.items():
+        load, floor = loads.get(name, Load()), floors[name]
         group = _Copies.of(name, fleet, company)
-        want = wanted_copies(company, deployment, floors[name], load, group.held)
-        added = group.waiting[: max(0, want - group.running)]
-        if not added and deployment.outage_accepted is False and len(group.machines_serving) == 1:
-            added = [c for c in group.waiting if c.machine not in group.machines_serving][:1]
-        removed = _copy_to_remove(deployment, group.serving) if group.running > want else None
-        route = _route(deployment, group, added, removed, want, _why(load, want, floors[name]))
-        if route and _differs(route, fleet):
-            plan.actions.append(route)
+        want = wanted_copies(company, deployment, floor, load, group.held - group.replacements)
+        # The best copy to add is of the current version, on a machine where no other copy serves.
+        ready = sorted(group.waiting, key=lambda c: (not c.current, c.machine in group.machines_serving))
+        added = ready[: max(0, want - group.running)]
+        rolls_out = any(not c.current for c in group.serving)
+        if rolls_out and not added:
+            added = [c for c in group.waiting if c.current][:1]
+        if not added and not deployment.outage_accepted and len(group.machines_serving) == 1:
+            added = [c for c in group.waiting if c.current and c.machine not in group.machines_serving][:1]
+        removed = None
+        if group.running + (len(added) if rolls_out else 0) > want:
+            removed = _copy_to_remove(deployment, group.serving, added)
+        reason = _why(load, want, floor)
+        route = _route(deployment, group, added, removed, want, reason)
+        if _differs(route, fleet):
+            changes.append(route)
 
-        repairs += [Stop(name, c.number, c.machine, "failed its checks") for c in group.failed]
+        repairs += [Stop(name, c.machine, c.gpus[0], "failed its checks") for c in group.failed]
         if load.now is not None and None not in fleet.routes:
             surplus = [c for c in group.waiting if c not in added and c.in_progress == 0]
-            drained += [Stop(name, c.number, c.machine, "left the copy list, no requests") for c in surplus]
+            drained += [Stop(name, c.machine, c.gpus[0], "left the copy list, no requests") for c in surplus]
+        floor_rank = 0 if rules.covered(company, deployment) else 1
         for count in range(group.held + 1, want + 1):
-            missing.append(_missing(company, deployment, floors[name], count, _why(load, want, floors[name])))
-        if deployment.outage_accepted is False and group.held >= want and len(group.machines) == 1:
-            # Both copies went to one machine while the others were full. Low load removes the extra copy later.
-            missing.append(_Missing(0, deployment.priority or 3, 0, name, "all copies on one machine", True))
-    starts = _place(company, deployments, floors, fleet, sorted(missing), plan.no_room)
+            above = max(0, count - floor)
+            missing.append(_Missing(2 if above else floor_rank, deployment.priority, above, name, reason))
+        if rolls_out and group.held == want:  # with fewer copies, the new one would stay as an extra copy
+            missing.append(_Missing(3, deployment.priority, 0, name, "replaces a copy of an old version"))
+        if not deployment.outage_accepted and group.held >= want and len(group.machines) == 1:
+            # All copies went to one machine while the others were full. Low load removes the extra copy later.
+            missing.append(_Missing(0, deployment.priority, 0, name, "all copies on one machine", new_machine=True))
+    starts, no_room = _place(company, deployments, floors, fleet, sorted(missing))
     # Repairs free GPUs, starts serve users, drained copies can wait a minute.
-    plan.actions += [*repairs, *starts, *drained][: company.scaler.actions_per_minute]
-    return plan
+    return Plan([*changes, *[*repairs, *starts, *drained][: company.scaler.actions_per_minute]], no_room)
 
 
-def wanted_copies(company: Company, deployment: Deployment, floor: int, load: Load, held: int) -> int:
+def wanted_copies(company: Company, deployment: ScaledDeployment, floor: int, load: Load, held: int) -> int:
     """Up at 70% load, down by one after 30 minutes under 30%.
 
     `held` counts the copies that start or drain too. So a copy that is ready just after a peak still
@@ -171,82 +191,92 @@ class _Copies:
     waiting: list[Copy] = field(default_factory=list)  # ready, not in the list: new, or draining
     starting: list[Copy] = field(default_factory=list)
     failed: list[Copy] = field(default_factory=list)
-    unsure_urls: list[str] = field(default_factory=list)  # listed, on a machine that missed a check
-    away_urls: list[str] = field(default_factory=list)  # listed, on a failed machine
+    unsure: list[tuple[str, str]] = field(default_factory=list)  # listed: machine that missed a check, URL
+    away_urls: list[str] = field(default_factory=list)  # on a failed machine, but Traefik still reaches them
     foreign_urls: list[str] = field(default_factory=list)  # listed, but no copy that the scaler knows
 
     @property
     def running(self) -> int:
-        return len(self.serving) + len(self.unsure_urls)
-
-    @property
-    def machines_serving(self) -> set[str]:
-        return {c.machine for c in self.serving} | set(self.unsure_urls)
-
-    @property
-    def machines(self) -> set[str]:
-        return self.machines_serving | {c.machine for c in [*self.waiting, *self.starting]}
+        return len(self.serving) + len(self.unsure)
 
     @property
     def held(self) -> int:
         return self.running + len(self.waiting) + len(self.starting)
 
+    @property
+    def replacements(self) -> int:
+        """While a new version rolls out, one copy more than wanted: the new one before, the old one after the swap."""
+        old = [c for c in [*self.serving, *self.waiting] if not c.current]
+        new = [c for c in [*self.starting, *self.waiting] if c.current]
+        return int(bool(old) and (bool(new) or any(not c.current for c in self.waiting)))
+
+    @property
+    def machines_serving(self) -> set[str]:
+        return {c.machine for c in self.serving} | {machine for machine, _ in self.unsure}
+
+    @property
+    def machines(self) -> set[str]:
+        return self.machines_serving | {c.machine for c in [*self.waiting, *self.starting]}
+
     @staticmethod
     def of(name: str, fleet: Fleet, company: Company) -> _Copies:
         group = _Copies()
-        listed = fleet.listed_urls(name)
-        for copy in sorted(fleet.copies, key=lambda c: (c.machine, c.number)):
+        listed = {url for routes in fleet.routes if routes and name in routes for url in routes[name].urls}
+        for copy in sorted(fleet.copies, key=lambda c: (not c.current, c.machine, c.gpus)):
             if copy.deployment != name:
                 continue
-            listed_here = copy.url in listed
-            listed.discard(copy.url)
             if copy.state == "failed":
                 group.failed.append(copy)
-            elif copy.state == "starting":
-                group.starting.append(copy)
-            elif listed_here:
+            elif copy.state == "ready" and copy.url in listed:
                 group.serving.append(copy)
-            elif copy.in_progress is not None:
+            elif copy.state == "ready" and copy.in_progress is not None:
                 group.waiting.append(copy)
-        machine_at = {machine.address: name for name, machine in company.machines.items()}
-        for url in sorted(listed):
+            else:
+                group.starting.append(copy)
+        machine_at = {machine.address: machine_name for machine_name, machine in company.machines.items()}
+        for url in sorted(listed - {copy.url for copy in fleet.copies if copy.deployment == name}):
             machine = machine_at.get(urlsplit(url).hostname or "")
             if machine in fleet.unsure:
-                group.unsure_urls.append(url)
-            elif machine is not None and machine not in fleet.free_gpus:
-                group.away_urls.append(url)
+                group.unsure.append((machine, url))
+            elif machine in fleet.failed:
+                # A dead one must go: with each change of the list, Traefik sends to all entries until its next check.
+                if url in fleet.reached:
+                    group.away_urls.append(url)
             else:
                 group.foreign_urls.append(url)
         return group
 
 
-def _copy_to_remove(deployment: Deployment, serving: list[Copy]) -> Copy | None:
-    """The copy with the fewest requests, never one that leaves a no-outage deployment on a single machine."""
+def _copy_to_remove(deployment: ScaledDeployment, serving: list[Copy], added: list[Copy]) -> Copy | None:
+    """An old version first, then the copy with the fewest requests. Not one that leaves a no-outage deployment on a
+    single machine. Only the last old copy may do that: its GPU then takes the copy that goes to the second machine."""
 
     def allowed(copy: Copy) -> bool:
-        left = {c.machine for c in serving if c is not copy}
-        return deployment.outage_accepted is not False or len(left) >= min(2, len({c.machine for c in serving}))
+        left = {c.machine for c in [*serving, *added] if c is not copy}
+        return deployment.outage_accepted or len(left) >= min(2, len({c.machine for c in serving}))
 
-    known = [c for c in serving if c.in_progress is not None and allowed(c)]
-    return min(known, key=lambda c: c.in_progress or 0, default=None)
+    known = [c for c in serving if c.in_progress is not None]
+    candidates = [c for c in known if allowed(c)]
+    if any(not c.current for c in serving):
+        candidates = [c for c in candidates if not c.current] or [c for c in known if not c.current]
+    return min(candidates, key=lambda c: c.in_progress, default=None)
 
 
 def _route(
-    deployment: Deployment, group: _Copies, added: list[Copy], removed: Copy | None, want: int, reason: str
-) -> SetRoute | None:
-    urls = [c.url for c in [*group.serving, *added] if c is not removed] + group.unsure_urls
+    deployment: ScaledDeployment, group: _Copies, added: list[Copy], removed: Copy | None, want: int, reason: str
+) -> SetRoute:
+    urls = [c.url for c in [*group.serving, *added] if c is not removed]
+    urls += [url for _, url in group.unsure] + group.away_urls
     if len(urls) < want:
         urls += group.foreign_urls  # copies started by hand serve until the scaler's own ones do
-    if not urls or deployment.capacity is None:
-        return None  # an empty list would take the deployment's host name away
-    limit = len(urls) * deployment.capacity.concurrent
-    # Traefik's health check skips the entries of a failed machine, and uses them again when it returns.
-    return SetRoute(deployment.name, tuple(sorted(urls + group.away_urls)), limit, reason)
+    limit = max(1, len(urls)) * deployment.capacity.concurrent
+    # Without any copy the list is empty, and clients get 503: the port of a failed copy may go to another deployment.
+    return SetRoute(deployment.name, tuple(sorted(urls)), limit, reason)
 
 
 def _differs(route: SetRoute, fleet: Fleet) -> bool:
-    wanted = Route(frozenset(route.urls), route.limit)
-    return any(routes is not None and routes.get(route.deployment) != wanted for routes in fleet.routes)
+    wanted, none = Route(frozenset(route.urls), route.limit), Route(frozenset(), route.limit)
+    return any(routes is not None and routes.get(route.deployment, none) != wanted for routes in fleet.routes)
 
 
 def _why(load: Load, want: int, floor: int) -> str:
@@ -258,63 +288,57 @@ def _why(load: Load, want: int, floor: int) -> str:
 # --- Placement --------------------------------------------------------------
 
 
-def covered(company: Company, deployment: Deployment) -> bool:
-    return company.scaler.headroom_scope == "all" or deployment.outage_accepted is False
-
-
-def _missing(company: Company, deployment: Deployment, floor: int, count: int, reason: str) -> _Missing:
-    above = max(0, count - floor)
-    rank = 2 if above else 0 if covered(company, deployment) else 1
-    return _Missing(rank, deployment.priority or 3, above, deployment.name, reason)
-
-
 def _place(
     company: Company,
-    deployments: Mapping[str, Deployment],
+    deployments: Mapping[str, ScaledDeployment],
     floors: Mapping[str, int],
     fleet: Fleet,
     missing: list[_Missing],
-    no_room: Counter[str],
-) -> Iterator[Start]:
-    free = {machine: list(gpus) for machine, gpus in fleet.free_gpus.items()}
+) -> tuple[list[Start], Counter[str]]:
+    starts: list[Start] = []
+    no_room: Counter[str] = Counter()
+    doubtful = fleet.doubtful_gpus
+    free = {m: sorted(gpus, key=lambda gpu, m=m: (m, gpu) in doubtful) for m, gpus in fleet.free_gpus.items()}
     gpu_types = {name: machine.gpu_type for name, machine in company.machines.items()}
     placed = Counter((c.deployment, c.machine) for c in fleet.copies if c.state != "failed")
-    numbers = {(c.deployment, c.machine, c.number) for c in fleet.copies}
-    ports = {(c.machine, c.port) for c in fleet.copies}
+    # A replacement goes to a machine without a copy of the new version, so that the old copy there can leave.
+    stays = Counter((c.deployment, c.machine) for c in fleet.copies if c.state != "failed" and c.current)
 
-    def keeps_headroom(taken_on: str, gpus: int) -> bool:
-        left = {m: len(g) - (gpus if m == taken_on else 0) for m, g in free.items()}
-        needs: dict[str, list[rules.Need]] = {}
-        for failed in free:
-            for name in company.scaler.deployments:
-                d = deployments[name]
-                elsewhere = sum(n for (other, m), n in placed.items() if other == name and m != failed)
-                if covered(company, d) and placed[name, failed]:
-                    lost = min(placed[name, failed], max(0, floors[name] - elsewhere))
-                    needs.setdefault(failed, []).extend([rules.Need(d.gpu_type, d.gpus_per_copy)] * lost)
+    def keeps_headroom(deployment: ScaledDeployment, machine: str) -> bool:
+        """With one more copy there, does every covered floor survive the failure of any machine?"""
+        left = {m: len(gpus) - (deployment.gpus_per_copy if m == machine else 0) for m, gpus in free.items()}
+        then = placed + Counter([(deployment.name, machine)])
+        needs: dict[str, list[rules.Need]] = {failed: [] for failed in free}
+        for name, d in deployments.items():
+            if not rules.covered(company, d):
+                continue
+            on = {m: then[name, m] for m in company.machines}
+            for failed in free:
+                lost = rules.lost_floor_copies(on, failed, floors[name])
+                needs[failed] += [rules.Need(d.gpu_type, d.gpus_per_copy)] * lost
         return rules.survives_any_failure(needs, left, gpu_types)
+
+    def doubt(machine: str, gpus: int) -> int:
+        return sum((machine, gpu) in doubtful for gpu in free[machine][:gpus])
 
     for need in missing:
         d = deployments[need.deployment]
         machines = [m for m, gpus in free.items() if gpu_types[m] == d.gpu_type and len(gpus) >= d.gpus_per_copy]
         if need.new_machine:
             machines = [m for m in machines if not placed[d.name, m]]
-        if need.rank > 0:  # only covered floors may use the headroom
-            machines = [m for m in machines if keeps_headroom(m, d.gpus_per_copy)]
+        if need.rank in (1, 2):  # covered floors may use the headroom, and an update borrows it for some minutes
+            machines = [m for m in machines if keeps_headroom(d, m)]
         if not machines:
             no_room[d.name] += 1
             continue
-        # Copies of one deployment on different machines first, then the machine it fills best.
-        machine = min(machines, key=lambda m: (placed[d.name, m], len(free[m]), m))
-        gpus = tuple(free[machine][: d.gpus_per_copy])
+
+        # GPUs that worked before, then different machines for one deployment's copies, then the fullest machine.
+        def preference(m: str, d: ScaledDeployment = d) -> tuple[int, int, int, int, str]:
+            return doubt(m, d.gpus_per_copy), stays[d.name, m], placed[d.name, m], len(free[m]), m
+
+        machine = min(machines, key=preference)
+        starts.append(Start(d.name, machine, tuple(free[machine][: d.gpus_per_copy]), need.reason))
         del free[machine][: d.gpus_per_copy]
-        number = next(n for n in range(1, 1000) if (d.name, machine, n) not in numbers)
-        rule = company.scaler
-        port = next((p for p in range(rule.first_port, rule.last_port + 1) if (machine, p) not in ports), None)
-        if port is None:
-            no_room[d.name] += 1
-            continue
         placed[d.name, machine] += 1
-        numbers.add((d.name, machine, number))
-        ports.add((machine, port))
-        yield Start(d.name, number, machine, gpus, port, need.reason)
+        stays[d.name, machine] += 1
+    return starts, no_room

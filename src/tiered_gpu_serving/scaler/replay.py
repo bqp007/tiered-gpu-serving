@@ -7,9 +7,8 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
-from .. import rules
-from ..settings import Company, Deployment
-from . import history
+from .. import prometheus, rules
+from ..settings import Company, ScaledDeployment
 from .decide import Action, Copy, Fleet, Load, Plan, Route, SetRoute, Start, decide
 
 
@@ -18,10 +17,10 @@ class SimulatedFleet:
     """Copies become ready one copy start after they were started. Every machine begins empty."""
 
     company: Company
-    deployments: dict[str, Deployment]
+    deployments: dict[str, ScaledDeployment]
     minute: int = 0
     down: set[str] = field(default_factory=set)  # failed machines
-    copies: dict[tuple[str, str, int], tuple[Copy, int]] = field(default_factory=dict)  # copy, minute it is ready
+    copies: dict[tuple[str, int], tuple[Copy, int]] = field(default_factory=dict)  # by machine and first GPU
     routes: dict[str, Route] = field(default_factory=dict)
 
     def see(self) -> Fleet:
@@ -35,22 +34,22 @@ class SimulatedFleet:
             for name, m in self.company.machines.items()
             if m.scaler_gpus and name not in self.down
         }
-        return Fleet(tuple(copies), free, frozenset(), (self.routes,))
+        return Fleet(tuple(copies), free, frozenset(), frozenset(self.down), (self.routes,))
 
     def do(self, action: Action) -> None:
         if isinstance(action, SetRoute):
             self.routes = self.routes | {action.deployment: Route(frozenset(action.urls), action.limit)}
         elif isinstance(action, Start):
-            minutes = math.ceil((self.deployments[action.deployment].copy_start_s or 0) / 60)
-            url = f"http://{self.company.machines[action.machine].address}:{action.port}"
-            copy = Copy(action.deployment, action.number, action.machine, action.gpus, action.port, url, "starting")
-            self.copies[action.deployment, action.machine, action.number] = (copy, self.minute + minutes)
+            minutes = math.ceil(self.deployments[action.deployment].copy_start_s / 60)
+            url = f"http://{self.company.machines[action.machine].address}:{9000 + action.gpus[0]}"
+            copy = Copy(action.deployment, action.machine, action.gpus, url, "starting")
+            self.copies[action.machine, action.gpus[0]] = (copy, self.minute + minutes)
         else:
-            del self.copies[action.deployment, action.machine, action.number]
+            del self.copies[action.machine, action.gpu]
 
     def fail(self, machine: str) -> None:
         self.down.add(machine)
-        self.copies = {key: value for key, value in self.copies.items() if key[1] != machine}
+        self.copies = {key: value for key, value in self.copies.items() if key[0] != machine}
 
     def step(self, floors: dict[str, int], loads: dict[str, Load]) -> Plan:
         plan = decide(self.company, self.deployments, floors, loads, self.see())
@@ -77,18 +76,20 @@ class Result:
     no_room: int = 0
 
 
-def replay(company: Company, deployments: dict[str, Deployment], past: dict[str, rules.Traffic]) -> dict[str, Result]:
+def replay(
+    company: Company, deployments: dict[str, ScaledDeployment], past: dict[str, rules.Traffic]
+) -> dict[str, Result]:
     rule = company.scaler
     results = {n: Result(rules.measured_floor(deployments[n], past[n], rule.add_at_load)) for n in past}
     floors = {name: result.floor.copies for name, result in results.items()}
-    demands = {name: history.demands(deployments[name], traffic) for name, traffic in past.items()}
+    demands = {name: traffic.demands(deployments[name].capacity) for name, traffic in past.items()}
     fleet = SimulatedFleet(company, deployments)
-    longest_start = max((deployments[name].copy_start_s or 0) / 60 for name in past)
+    longest_start = max(deployments[name].copy_start_s / 60 for name in past)
     for _ in range(math.ceil(longest_start) + sum(floors.values()) + 2):
         fleet.step(floors, {})  # start the floors before the clock runs
     for minute in range(max(map(len, demands.values()))):
         window = slice(max(0, minute - rule.remove_after_minutes), minute + 1)
-        plan = fleet.step(floors, {name: history.load(values[window]) for name, values in demands.items()})
+        plan = fleet.step(floors, {name: Load.of(values[window]) for name, values in demands.items()})
         started = Counter(action.deployment for action in plan.actions if isinstance(action, Start))
         for name, result in results.items():
             held = fleet.held(name)
@@ -100,9 +101,9 @@ def replay(company: Company, deployments: dict[str, Deployment], past: dict[str,
     return results
 
 
-def main(company: Company, deployments: dict[str, Deployment], days: int) -> int:
+def main(company: Company, deployments: dict[str, ScaledDeployment], days: int) -> int:
     end = datetime.now(UTC).replace(second=0, microsecond=0)
-    past = history.traffic(company, end - timedelta(days=days), end)
+    past = prometheus.traffic(company, deployments, end - timedelta(days=days), end)
     if not past:
         print("The scaler's list is empty: add deployments to scaler.deployments in company.yaml.")
         return 1
@@ -111,7 +112,10 @@ def main(company: Company, deployments: dict[str, Deployment], days: int) -> int
 
 
 def render(
-    company: Company, deployments: dict[str, Deployment], past: dict[str, rules.Traffic], results: dict[str, Result]
+    company: Company,
+    deployments: dict[str, ScaledDeployment],
+    past: dict[str, rules.Traffic],
+    results: dict[str, Result],
 ) -> str:
     minutes = max(len(traffic.rps) for traffic in past.values())
     columns = "{:<28}{:>7}{:>7}{:>9}{:>9}{:>8}{:>15}{:>9}"

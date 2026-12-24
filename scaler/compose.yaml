@@ -1,0 +1,21 @@
+# One scaler for the whole fleet, on any machine that reaches Prometheus, the GPU machines and the routers.
+# It has no GPU and no access to Docker. When it is down, all copies keep serving.
+name: tiered-gpu-serving-scaler
+
+services:
+  scaler:
+    image: tiered-gpu-serving:v1
+    build: {context: .., dockerfile: scaler/Dockerfile}
+    command: [scaler, run]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ../config:/srv/config:ro            # a change takes effect in the next minute
+      - ./ssh:/root/.ssh:ro                 # id_ed25519 and known_hosts, owned by root, mode 0600
+      - state:/var/lib/tiered-gpu-serving   # actions.jsonl
+      # - /etc/tiered-gpu-serving:/etc/tiered-gpu-serving:ro   # prometheus.token_file
+
+volumes:
+  state:

@@ -1,7 +1,8 @@
-"""Part 2: the files of one sleep group. llama-swap runs the members; Traefik sends their requests to it."""
+"""The files of one sleep group. llama-swap runs the members; Traefik sends their requests to it."""
 
 from __future__ import annotations
 
+import itertools
 import json
 import secrets
 import shlex
@@ -9,12 +10,12 @@ from pathlib import Path
 
 import yaml
 
-from .router import route_file
-from .settings import Company, Deployment, SettingsError, SleepGroup
+from .settings import Company, Deployment, SleepGroup, pool_gb
 
-PROMETHEUS_IMAGE = "prom/prometheus:v3.17.0"
-FIRST_MEMBER_PORT = 8001  # inside the container
-SLEEP_LIMIT_S = 30  # past it, the wrapper stops vLLM instead
+FIRST_MEMBER_PORT = 8001  # inside the container; start.py reads the metrics of 64 ports
+SLEEP_LIMIT_S = 30  # for a wake, for a sleep, and for the last requests before a sleep
+NO_LIMIT = 100_000  # vLLM queues requests itself. Without a value, llama-swap answers the 11th at once with HTTP 429
+PID_DIR = "/run/members"  # in RAM: a restarted container must not find old process IDs
 CONFIG_DIR = "/etc/llama-swap"
 CONTAINER_LOG = "/proc/1/fd/1"  # what `docker logs` shows
 
@@ -22,19 +23,20 @@ CONTAINER_LOG = "/proc/1/fd/1"  # what `docker logs` shows
 def write_group(company: Company, deployments: dict[str, Deployment], group: SleepGroup, out: Path) -> list[Path]:
     """Write machine/ (for the group's GPU machine) and router/ (for each Traefik instance)."""
     members = [deployments[name] for name in group.member_cap_gb]
-    check_limits(company, members, group)
     folder = out / group.name
     keys = _keys(folder / "machine" / "auth.yaml", group)
     url = f"http://{company.machines[group.machine].address}:{group.port}"
-    public = {
-        "machine/compose.yaml": _yaml(compose_file(group)),
-        "machine/llama-swap.yaml": _yaml(llama_swap_config(company, members, group)),
-        "machine/prometheus.yaml": _yaml(metrics_config(company, members)),
-    }
+    config = llama_swap_config(company, members, group, _ports(folder / "machine" / "llama-swap.yaml", group))
+    public = {"machine/compose.yaml": _yaml(compose_file(group)), "machine/llama-swap.yaml": _yaml(config)}
     secret = {
         "machine/auth.yaml": _yaml(auth_file(keys)),
-        "machine/warm-up.json": json.dumps(warm_up_requests(members, keys), indent=2),
-    } | {f"router/{name}.yaml": route_file(name, company.router.domain, url, keys[name]) for name in keys}
+        "machine/warm-up.json": json.dumps(warm_up_requests(members, keys, config), indent=2),
+    }
+    for name, key in keys.items():
+        added = None if name in group.clients_send_key else key
+        secret[f"router/{name}.yaml"] = route_file(name, company.router.domain, url, added)
+    for old in (folder / "router").glob("*.yaml"):  # a member that left has its own route now
+        old.unlink()
     paths = []
     for name, content in (public | secret).items():
         path = folder / name
@@ -45,56 +47,29 @@ def write_group(company: Company, deployments: dict[str, Deployment], group: Sle
     return paths
 
 
-def check_limits(company: Company, members: list[Deployment], group: SleepGroup) -> None:
-    """The group limits: every member can be awake alone, and all weights fit the RAM set aside."""
-    machine = company.machines[group.machine]
-    if not 0 <= group.gpu < machine.gpus:
-        raise SettingsError(f"{group.name}: {group.machine} has no GPU {group.gpu}")
-    if group.gpu in machine.scaler_gpus:
-        raise SettingsError(f"{group.name}: GPU {group.gpu} of {group.machine} is in scaler_gpus; one owner per GPU")
-    pool = pool_gb(company, group)
-    for member in members:
-        where, cap = f"{group.name}: {member.name}", group.member_cap_gb[member.name]
-        if member.engine != "vllm":
-            raise SettingsError(f"{where}: sleep mode needs vLLM")
-        if member.gpus_per_copy != 1:
-            raise SettingsError(f"{where}: a sleep group has one GPU, its copies need {member.gpus_per_copy}")
-        if member.weights_gb is None or member.warm_up is None:
-            raise SettingsError(f"{where}: its record needs weights_gb and warm_up")
-        if not member.weights_gb < cap <= pool:
-            raise SettingsError(f"{where}: cap {cap:g} GB must exceed its weights and fit the pool of {pool:g} GB")
-    weights = sum(member.weights_gb or 0 for member in members)
-    if weights > group.ram_gb:
-        raise SettingsError(f"{group.name}: the weights need {weights:g} GB of RAM, ram_gb is {group.ram_gb:g}")
-
-
-def pool_gb(company: Company, group: SleepGroup) -> float:
-    """GPU memory for awake members: what all members hold while asleep is not available."""
-    memory = company.gpu_types[company.machines[group.machine].gpu_type].memory_gb
-    return memory - len(group.member_cap_gb) * company.placement.sleeping_memory_gb
-
-
-def llama_swap_config(company: Company, members: list[Deployment], group: SleepGroup) -> dict:
+def llama_swap_config(company: Company, members: list[Deployment], group: SleepGroup, ports: dict[str, int]) -> dict:
+    """start.py puts a number in the place of REVISION, a new one each time the settings change."""
     gpu_memory = company.gpu_types[company.machines[group.machine].gpu_type].memory_gb
     models = {}
-    for port, member in enumerate(members, FIRST_MEMBER_PORT):
-        cap = group.member_cap_gb[member.name]
-        vllm = f"--vllm-url http://127.0.0.1:{port} --pid-file /tmp/{member.name}.pid --sleep-timeout {SLEEP_LIMIT_S}s"
+    for member in members:
+        cap, port = group.member_cap_gb[member.name], ports[member.name]
+        vllm = f"--revision REVISION --vllm-port {port} --pid-file {PID_DIR}/{member.name}.pid --limit {SLEEP_LIMIT_S}s"
         serve = [
             "vllm", "serve", member.model, "--served-model-name", member.name, *member.serving_flags,
             "--host", "127.0.0.1", "--port", str(port), "--enable-sleep-mode",
             "--gpu-memory-utilization", f"{cap / gpu_memory:.4f}",
         ]  # fmt: skip
-        start = f"--listen 127.0.0.1:${{PORT}} --wait-timeout 600s --log-file {CONTAINER_LOG}"
         models[member.name] = {
-            "cmd": f"vllm-wrapper serve {vllm} {start} -- {shlex.join(serve)}",
-            "cmdStop": f"vllm-wrapper sleep {vllm} --stop-pid ${{PID}}",
+            "cmd": f"member serve {vllm} --port ${{PORT}} --log {CONTAINER_LOG} -- " + shlex.join(serve),
+            "cmdStop": f"member sleep {vllm} --serve-pid ${{PID}}",
             "ttl": company.placement.idle_after_minutes * 60,
+            "concurrencyLimit": NO_LIMIT,
             "capacities": {"gpu": round(cap * 1000)},
         }
     return {
+        "startPort": "2REVISION00",  # of ${PORT}: a server of earlier settings may still hold its own
         "healthCheckTimeout": 600,  # covers a cold start
-        "unloadTimeout": 2 * SLEEP_LIMIT_S,  # past it, llama-swap kills the wrapper
+        "unloadTimeout": 3 * SLEEP_LIMIT_S,  # requests end, vLLM sleeps; past it, llama-swap kills `serve`
         "captureBuffer": 0,  # keep no prompts or responses
         "auth": [{"use": "authFile", "settings": {"path": f"{CONFIG_DIR}/auth.yaml"}}],
         "routing": {
@@ -112,6 +87,23 @@ def auth_file(keys: dict[str, str]) -> dict:
     return {"keys": [{"name": n, "key": k, "grants": ["inference", {"model": n}]} for n, k in keys.items()]}
 
 
+def route_file(deployment: str, domain: str, url: str, key: str | None) -> str:
+    """Its copy list for Traefik. With `key`, Traefik adds the llama-swap key, so clients need none; without,
+    the client sends it. Only /v1/ passes: never llama-swap's /api and /upstream, nor vLLM's sleep calls."""
+    router = {"rule": f"Host(`{deployment}.{domain}`) && PathPrefix(`/v1/`)", "service": deployment}
+    balancer = {
+        "strategy": "p2c",
+        "servers": [{"url": url}],
+        "healthCheck": {"path": "/health", "interval": "5s", "timeout": "3s"},
+    }
+    http = {"routers": {deployment: router}, "services": {deployment: {"loadBalancer": balancer}}}
+    if key is not None:
+        router["middlewares"] = [f"{deployment}-key"]
+        headers = {"customRequestHeaders": {"Authorization": f"Bearer {key}"}}
+        http["middlewares"] = {f"{deployment}-key": {"headers": headers}}
+    return _yaml({"http": http})
+
+
 def _keys(path: Path, group: SleepGroup) -> dict[str, str]:
     """Keep the keys of an earlier run, so that a new member does not lock out the others."""
     known = {}
@@ -120,22 +112,28 @@ def _keys(path: Path, group: SleepGroup) -> dict[str, str]:
     return {name: known.get(name) or f"sk-{secrets.token_hex(24)}" for name in group.member_cap_gb}
 
 
-def warm_up_requests(members: list[Deployment], keys: dict[str, str]) -> list[dict]:
+def _ports(path: Path, group: SleepGroup) -> dict[str, int]:
+    """Keep the ports of an earlier run: a new port would restart a member. A new member gets a port that none had."""
+    known = {}
+    if path.exists():
+        models = yaml.safe_load(path.read_text())["models"]
+        known = {name: int(model["cmd"].split("--vllm-port ")[1].split()[0]) for name, model in models.items()}
+    free = (port for port in itertools.count(FIRST_MEMBER_PORT) if port not in known.values())
+    return {name: known.get(name) or next(free) for name in group.member_cap_gb}
+
+
+def warm_up_requests(members: list[Deployment], keys: dict[str, str], config: dict) -> list[dict]:
+    """start.py sends each request once, and again when its `vllm` command has changed."""
     return [
-        {"model": m.name, "key": keys[m.name], "path": m.warm_up.path, "body": m.warm_up.body | {"model": m.name}}
+        {
+            "model": m.name,
+            "key": keys[m.name],
+            "path": m.warm_up.path,
+            "body": m.warm_up.body | {"model": m.name},
+            "vllm": " ".join(shlex.split(config["models"][m.name]["cmd"].partition(" -- ")[2])),
+        }
         for m in members
-        if m.warm_up is not None
     ]
-
-
-def metrics_config(company: Company, members: list[Deployment]) -> dict:
-    """A Prometheus agent beside the group: members listen on localhost, so only it can read their metrics."""
-    targets = [f"127.0.0.1:{port}" for port, _ in enumerate(members, FIRST_MEMBER_PORT)]
-    return {
-        "global": {"scrape_interval": "15s"},
-        "scrape_configs": [{"job_name": "sleep-group", "static_configs": [{"targets": targets}]}],
-        "remote_write": [{"url": f"{company.prometheus.url.rstrip('/')}/api/v1/write"}],
-    }
 
 
 def compose_file(group: SleepGroup) -> dict:
@@ -148,27 +146,17 @@ def compose_file(group: SleepGroup) -> dict:
                 "init": True,  # reaps a vLLM process that was stopped
                 "restart": "unless-stopped",
                 "shm_size": "8gb",
-                "environment": {"VLLM_SERVER_DEV_MODE": "1"},  # vLLM's sleep calls; members stay on localhost
-                "ports": [f"{group.port}:8080"],
+                "tmpfs": [PID_DIR],
+                "environment": {
+                    "VLLM_SERVER_DEV_MODE": "1",  # vLLM's sleep calls; members stay on localhost
+                    "HF_TOKEN": "${HF_TOKEN:-}",  # for models that need a licence or are private
+                },
+                "ports": [f"{group.port}:8080", f"{group.metrics_port}:9100"],
                 "volumes": [
-                    f"./llama-swap.yaml:{CONFIG_DIR}/llama-swap.yaml:ro",
-                    f"./auth.yaml:{CONFIG_DIR}/auth.yaml:ro",
-                    f"./warm-up.json:{CONFIG_DIR}/warm-up.json:ro",
+                    f".:{CONFIG_DIR}:ro",  # the folder: a changed file reaches the running container
                     "${MODEL_CACHE:?set MODEL_CACHE to the Hugging Face cache folder}:/root/.cache/huggingface",
                 ],
                 "deploy": {"resources": {"reservations": {"devices": [gpu]}}},
-            },
-            "metrics": {
-                "image": PROMETHEUS_IMAGE,
-                "restart": "unless-stopped",
-                "network_mode": "service:group",
-                "command": [
-                    "--agent",
-                    "--config.file=/etc/prometheus/prometheus.yaml",
-                    "--storage.agent.path=/prometheus",
-                    "--web.listen-address=127.0.0.1:9090",
-                ],
-                "volumes": ["./prometheus.yaml:/etc/prometheus/prometheus.yaml:ro"],
             },
         },
     }

@@ -1,0 +1,54 @@
+{"who": "direct", "kind": "stream", "n": 1, "turn": 0, "count": 300.0, "per_s": 45.0, "p50": 0.1, "p99": 0.71, "errors": 0.0}
+{"who": "go", "kind": "stream", "n": 1, "turn": 0, "count": 300.0, "per_s": 45.0, "p50": 0.16, "p99": 0.39, "errors": 0.0, "cpu_s": 0.02, "rss_mb": 9.3125}
+{"who": "python", "kind": "stream", "n": 1, "turn": 0, "count": 300.0, "per_s": 45.0, "p50": 0.28, "p99": 0.53, "errors": 0.0, "cpu_s": 0.06, "rss_mb": 29.49609375}
+{"who": "direct", "kind": "stream", "n": 64, "turn": 0, "count": 19200.0, "per_s": 2836.0, "p50": 0.12, "p99": 0.62, "errors": 0.0}
+{"who": "go", "kind": "stream", "n": 64, "turn": 0, "count": 19200.0, "per_s": 2846.0, "p50": 0.46, "p99": 1.71, "errors": 0.0, "cpu_s": 0.35, "rss_mb": 11.4375}
+{"who": "python", "kind": "stream", "n": 64, "turn": 0, "count": 19200.0, "per_s": 2836.0, "p50": 1.41, "p99": 2.66, "errors": 0.0, "cpu_s": 0.69, "rss_mb": 28.23046875}
+{"who": "direct", "kind": "stream", "n": 256, "turn": 0, "count": 76800.0, "per_s": 11363.0, "p50": 0.1, "p99": 1.62, "errors": 0.0}
+{"who": "go", "kind": "stream", "n": 256, "turn": 0, "count": 76800.0, "per_s": 11479.0, "p50": 1.6, "p99": 4.43, "errors": 0.0, "cpu_s": 1.35, "rss_mb": 15.73046875}
+{"who": "python", "kind": "stream", "n": 256, "turn": 0, "count": 76800.0, "per_s": 11535.0, "p50": 4.12, "p99": 7.45, "errors": 0.0, "cpu_s": 2.08, "rss_mb": 31.453125}
+{"who": "direct", "kind": "stream", "n": 1000, "turn": 0, "count": 300000.0, "per_s": 45137.0, "p50": 0.06, "p99": 2.01, "errors": 0.0}
+{"who": "go", "kind": "stream", "n": 1000, "turn": 0, "count": 300000.0, "per_s": 46026.0, "p50": 1.82, "p99": 7.24, "errors": 0.0, "cpu_s": 2.36, "rss_mb": 30.765625}
+{"who": "python", "kind": "stream", "n": 1000, "turn": 0, "count": 263600.0, "per_s": 38924.0, "p50": 4.13, "p99": 34.6, "errors": 0.0, "cpu_s": 2.97, "rss_mb": 43.63671875}
+{"who": "direct", "kind": "short", "n": 1, "turn": 0, "count": 100298.0, "per_s": 20059.0, "p50": 0.05, "p99": 0.09, "errors": 0.0}
+{"who": "go", "kind": "short", "n": 1, "turn": 0, "count": 63280.0, "per_s": 12656.0, "p50": 0.08, "p99": 0.16, "errors": 0.0, "cpu_s": 1.57, "rss_mb": 11.3125}
+{"who": "python", "kind": "short", "n": 1, "turn": 0, "count": 54167.0, "per_s": 10833.0, "p50": 0.09, "p99": 0.15, "errors": 0.0, "cpu_s": 1.9799999999999998, "rss_mb": 27.10546875}
+{"who": "direct", "kind": "short", "n": 64, "turn": 0, "count": 774532.0, "per_s": 154838.0, "p50": 0.27, "p99": 1.95, "errors": 0.0}
+{"who": "go", "kind": "short", "n": 64, "turn": 0, "count": 611510.0, "per_s": 122256.0, "p50": 0.4, "p99": 1.92, "errors": 0.0, "cpu_s": 4.44, "rss_mb": 11.43359375}
+{"who": "python", "kind": "short", "n": 64, "turn": 0, "count": 394867.0, "per_s": 78930.0, "p50": 0.74, "p99": 1.89, "errors": 0.0, "cpu_s": 4.92, "rss_mb": 29.50390625}
+{"who": "python", "kind": "stream", "n": 1, "turn": 1, "count": 300.0, "per_s": 45.0, "p50": 0.33, "p99": 0.7, "errors": 0.0, "cpu_s": 0.07, "rss_mb": 27.10546875}
+{"who": "go", "kind": "stream", "n": 1, "turn": 1, "count": 300.0, "per_s": 44.0, "p50": 0.18, "p99": 0.4, "errors": 0.0, "cpu_s": 0.03, "rss_mb": 9.31640625}
+{"who": "direct", "kind": "stream", "n": 1, "turn": 1, "count": 300.0, "per_s": 45.0, "p50": 0.15, "p99": 0.32, "errors": 0.0}
+{"who": "python", "kind": "stream", "n": 64, "turn": 1, "count": 19200.0, "per_s": 2798.0, "p50": 1.44, "p99": 2.96, "errors": 0.0, "cpu_s": 0.73, "rss_mb": 28.2578125}
+{"who": "go", "kind": "stream", "n": 64, "turn": 1, "count": 19200.0, "per_s": 2811.0, "p50": 0.51, "p99": 1.57, "errors": 0.0, "cpu_s": 0.35, "rss_mb": 11.44140625}
+{"who": "direct", "kind": "stream", "n": 64, "turn": 1, "count": 19200.0, "per_s": 2831.0, "p50": 0.13, "p99": 0.85, "errors": 0.0}
+{"who": "python", "kind": "stream", "n": 256, "turn": 1, "count": 76800.0, "per_s": 11413.0, "p50": 4.15, "p99": 7.59, "errors": 0.0, "cpu_s": 2.11, "rss_mb": 31.5}
+{"who": "go", "kind": "stream", "n": 256, "turn": 1, "count": 76800.0, "per_s": 11370.0, "p50": 1.94, "p99": 5.04, "errors": 0.0, "cpu_s": 1.51, "rss_mb": 15.7421875}
+{"who": "direct", "kind": "stream", "n": 256, "turn": 1, "count": 76800.0, "per_s": 11364.0, "p50": 0.1, "p99": 1.39, "errors": 0.0}
+{"who": "python", "kind": "stream", "n": 1000, "turn": 1, "count": 270800.0, "per_s": 40765.0, "p50": 4.09, "p99": 9.83, "errors": 0.0, "cpu_s": 2.54, "rss_mb": 43.62890625}
+{"who": "go", "kind": "stream", "n": 1000, "turn": 1, "count": 300000.0, "per_s": 44653.0, "p50": 2.46, "p99": 6.76, "errors": 0.0, "cpu_s": 2.11, "rss_mb": 30.75}
+{"who": "direct", "kind": "stream", "n": 1000, "turn": 1, "count": 300000.0, "per_s": 44868.0, "p50": 0.07, "p99": 3.5, "errors": 0.0}
+{"who": "python", "kind": "short", "n": 1, "turn": 1, "count": 54107.0, "per_s": 10821.0, "p50": 0.09, "p99": 0.13, "errors": 0.0, "cpu_s": 1.99, "rss_mb": 27.08203125}
+{"who": "go", "kind": "short", "n": 1, "turn": 1, "count": 64437.0, "per_s": 12887.0, "p50": 0.08, "p99": 0.11, "errors": 0.0, "cpu_s": 1.57, "rss_mb": 11.31640625}
+{"who": "direct", "kind": "short", "n": 1, "turn": 1, "count": 100553.0, "per_s": 20110.0, "p50": 0.05, "p99": 0.08, "errors": 0.0}
+{"who": "python", "kind": "short", "n": 64, "turn": 1, "count": 434633.0, "per_s": 86879.0, "p50": 0.71, "p99": 1.46, "errors": 0.0, "cpu_s": 4.960000000000001, "rss_mb": 28.91796875}
+{"who": "go", "kind": "short", "n": 64, "turn": 1, "count": 647000.0, "per_s": 129339.0, "p50": 0.39, "p99": 1.66, "errors": 0.0, "cpu_s": 4.49, "rss_mb": 11.44140625}
+{"who": "direct", "kind": "short", "n": 64, "turn": 1, "count": 829594.0, "per_s": 165834.0, "p50": 0.25, "p99": 1.78, "errors": 0.0}
+{"who": "direct", "kind": "stream", "n": 1, "turn": 2, "count": 300.0, "per_s": 44.0, "p50": 0.1, "p99": 0.18, "errors": 0.0}
+{"who": "go", "kind": "stream", "n": 1, "turn": 2, "count": 300.0, "per_s": 44.0, "p50": 0.17, "p99": 0.33, "errors": 0.0, "cpu_s": 0.03, "rss_mb": 9.31640625}
+{"who": "python", "kind": "stream", "n": 1, "turn": 2, "count": 300.0, "per_s": 44.0, "p50": 0.21, "p99": 0.48, "errors": 0.0, "cpu_s": 0.039999999999999994, "rss_mb": 27.10546875}
+{"who": "direct", "kind": "stream", "n": 64, "turn": 2, "count": 19200.0, "per_s": 2782.0, "p50": 0.12, "p99": 0.38, "errors": 0.0}
+{"who": "go", "kind": "stream", "n": 64, "turn": 2, "count": 19200.0, "per_s": 2797.0, "p50": 0.48, "p99": 1.26, "errors": 0.0, "cpu_s": 0.37, "rss_mb": 11.43359375}
+{"who": "python", "kind": "stream", "n": 64, "turn": 2, "count": 19200.0, "per_s": 2777.0, "p50": 1.65, "p99": 2.98, "errors": 0.0, "cpu_s": 0.7699999999999999, "rss_mb": 28.609375}
+{"who": "direct", "kind": "stream", "n": 256, "turn": 2, "count": 76800.0, "per_s": 11247.0, "p50": 0.1, "p99": 0.99, "errors": 0.0}
+{"who": "go", "kind": "stream", "n": 256, "turn": 2, "count": 76800.0, "per_s": 11445.0, "p50": 1.75, "p99": 4.0, "errors": 0.0, "cpu_s": 1.3, "rss_mb": 15.734375}
+{"who": "python", "kind": "stream", "n": 256, "turn": 2, "count": 76800.0, "per_s": 11459.0, "p50": 3.9, "p99": 6.91, "errors": 0.0, "cpu_s": 1.91, "rss_mb": 32.05078125}
+{"who": "direct", "kind": "stream", "n": 1000, "turn": 2, "count": 300000.0, "per_s": 45472.0, "p50": 0.06, "p99": 2.72, "errors": 0.0}
+{"who": "go", "kind": "stream", "n": 1000, "turn": 2, "count": 300000.0, "per_s": 44743.0, "p50": 2.35, "p99": 5.46, "errors": 0.0, "cpu_s": 1.97, "rss_mb": 30.75390625}
+{"who": "python", "kind": "stream", "n": 1000, "turn": 2, "count": 259200.0, "per_s": 37906.0, "p50": 3.89, "p99": 7.52, "errors": 0.0, "cpu_s": 2.45, "rss_mb": 44.26953125}
+{"who": "direct", "kind": "short", "n": 1, "turn": 2, "count": 97082.0, "per_s": 19416.0, "p50": 0.05, "p99": 0.1, "errors": 0.0}
+{"who": "go", "kind": "short", "n": 1, "turn": 2, "count": 64094.0, "per_s": 12818.0, "p50": 0.08, "p99": 0.11, "errors": 0.0, "cpu_s": 1.55, "rss_mb": 9.3125}
+{"who": "python", "kind": "short", "n": 1, "turn": 2, "count": 54689.0, "per_s": 10938.0, "p50": 0.09, "p99": 0.12, "errors": 0.0, "cpu_s": 1.97, "rss_mb": 27.125}
+{"who": "direct", "kind": "short", "n": 64, "turn": 2, "count": 821701.0, "per_s": 164247.0, "p50": 0.26, "p99": 1.75, "errors": 0.0}
+{"who": "go", "kind": "short", "n": 64, "turn": 2, "count": 646122.0, "per_s": 129156.0, "p50": 0.39, "p99": 1.66, "errors": 0.0, "cpu_s": 4.49, "rss_mb": 11.4453125}
+{"who": "python", "kind": "short", "n": 64, "turn": 2, "count": 431745.0, "per_s": 86309.0, "p50": 0.71, "p99": 1.46, "errors": 0.0, "cpu_s": 4.95, "rss_mb": 28.7734375}

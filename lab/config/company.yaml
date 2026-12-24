@@ -1,0 +1,35 @@
+prometheus:
+  url: http://prometheus:9090
+  deployment_label: model_name
+  machine_label: Hostname
+  gpu_label: gpu
+  queries:
+    requests_per_second: sum by (model_name) (rate(vllm:request_success_total[1m]))
+    requests_in_progress: sum by (model_name) (vllm:num_requests_running + vllm:num_requests_waiting)
+    gpu_utilization: avg by (Hostname, gpu) (DCGM_FI_DEV_GPU_UTIL) / 100
+    gpu_memory_used_gb: avg by (Hostname, gpu) (DCGM_FI_DEV_FB_USED) / 1024
+
+router:
+  domain: models.lab
+  instances:
+    - {address: router-1, api_url: "http://router-1:8080"}
+    - {address: router-2, api_url: "http://router-2:8080"}
+
+gpu_types:
+  lab-80GB: {memory_gb: 80, slices: [{profile: 3g.40gb, memory_gb: 40}]}
+
+machines:
+  gpu-a: {address: gpu-a, gpu_type: lab-80GB, gpus: 3, scaler_gpus: [0, 1, 2]}
+  gpu-b: {address: gpu-b, gpu_type: lab-80GB, gpus: 3, scaler_gpus: [0, 1, 2]}
+  gpu-c: {address: gpu-c, gpu_type: lab-80GB, gpus: 1}
+
+placement:
+  history_days: 0  # 14 on a real fleet: here, the scenarios' own traffic must not raise the floor
+  wake_estimates: [{weights_gb_up_to: 40, seconds: 1}]
+
+scaler:
+  mode: act
+  headroom_scope: no-outage
+  remove_after_minutes: 3  # 30 on a real fleet: here, nobody wants to wait that long
+  start_timeout_minutes: 2
+  deployments: [chat-large]

@@ -17,6 +17,7 @@ api:
 metrics:
   prometheus:
     addServicesLabels: true
+    addRoutersLabels: true  # HTTP 429 per deployment
 
 ping: {}  # keepalived asks it whether this instance works
 accessLog: {}

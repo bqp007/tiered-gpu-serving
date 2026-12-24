@@ -8,10 +8,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
-from .settings import Capacity, Deployment, GpuType, Placement
+from .settings import Capacity, Company, Deployment, GpuType, Placement, ScaledDeployment, Slice
 
-Tier = Literal[1, 2, 3]
-TIER_NAMES: dict[Tier, str] = {1: "Dedicated", 2: "Warm slice", 3: "Sleep group"}
+Tier = Literal["whole_gpu", "slice", "sleep_group"]  # the same words as Deployment.setup
 
 
 @dataclass(frozen=True)
@@ -33,6 +32,12 @@ class Traffic:
     def average_rps(self) -> float:
         known = [v for v in self.rps if not math.isnan(v)]
         return sum(known) / len(known) if known else 0.0
+
+    def last(self, minutes: int) -> Traffic:
+        return Traffic(self.rps[-minutes:], self.in_progress[-minutes:])
+
+    def demands(self, capacity: Capacity) -> list[float]:
+        return [demand(rps, busy, capacity) for rps, busy in zip(self.rps, self.in_progress, strict=True)]
 
 
 def active_minutes(traffic: Traffic, idle_after: int) -> list[bool]:
@@ -71,10 +76,14 @@ class Floor:
     reason: str
 
 
+def least_copies(deployment: Deployment) -> int:
+    return 2 if deployment.outage_accepted is False else 1
+
+
 def measured_floor(deployment: Deployment, traffic: Traffic, load: float) -> Floor:
     """The floor rule: the largest of four counts."""
     counts = [Floor(1, "one warm copy")]
-    if deployment.outage_accepted is False:
+    if least_copies(deployment) == 2:
         counts.append(Floor(2, "no outage accepted: 2 copies on different machines"))
     capacity = deployment.capacity
     if capacity is not None and traffic.known_minutes:
@@ -89,12 +98,12 @@ def measured_floor(deployment: Deployment, traffic: Traffic, load: float) -> Flo
 
 
 def _fastest_rise(rps: Sequence[float], window: int) -> float:
-    rises = [
+    rises = (
         rps[j] - rps[i]
         for i in range(len(rps))
         for j in range(i + 1, min(i + window, len(rps) - 1) + 1)
         if not math.isnan(rps[i]) and not math.isnan(rps[j])
-    ]
+    )
     return max(0.0, max(rises, default=0.0))
 
 
@@ -105,9 +114,7 @@ def floor_at(measured: int, deployment: Deployment, now: datetime) -> int:
     return max([measured, *planned])
 
 
-def ceiling(deployment: Deployment, floor: int) -> int:
-    if deployment.forecast_peak_rps is None or deployment.capacity is None:
-        raise ValueError(f"{deployment.name}: the ceiling needs forecast_peak_rps and capacity")
+def ceiling(deployment: ScaledDeployment, floor: int) -> int:
     return max(floor, copies_for(deployment.forecast_peak_rps / deployment.capacity.rps, 1))
 
 
@@ -126,7 +133,7 @@ class Suggestion:
     tier: Tier | None  # None: inputs are missing
     sleep_test: tuple[Answer, ...]
     slice_test: tuple[Answer, ...]
-    slice_profile: str | None = None
+    slice: Slice | None = None  # the smallest that fits, when that is the tier
 
     @property
     def missing(self) -> list[str]:
@@ -138,27 +145,25 @@ class Suggestion:
 
 
 def suggest_tier(deployment: Deployment, traffic: Traffic, gpu: GpuType, rule: Placement, load: float) -> Suggestion:
-    """Figure 5 of the design: the sleep test, then the slice test, else tier 1."""
+    """The sleep test, then the slice test, else whole GPUs."""
     sleep = _sleep_test(deployment, traffic, rule, load)
-    slices, profile = _slice_test(deployment, gpu)
-    tier: Tier | None
+    slices, smallest = _slice_test(deployment, gpu)
+    tier: Tier | None = None
     if all(a.passed for a in sleep):
-        tier, profile = 3, None
-    elif not any(a.passed is False for a in sleep):
-        tier, profile = None, None
-    elif all(a.passed for a in slices):
-        tier = 2
-    elif any(a.passed is False for a in slices):
-        tier, profile = 1, None
-    else:
-        tier, profile = None, None
-    return Suggestion(tier, tuple(sleep), tuple(slices), profile)
+        tier = "sleep_group"
+    elif any(a.passed is False for a in sleep):
+        if all(a.passed for a in slices):
+            tier = "slice"
+        elif any(a.passed is False for a in slices):
+            tier = "whole_gpu"
+    return Suggestion(tier, tuple(sleep), tuple(slices), smallest if tier == "slice" else None)
 
 
 def _sleep_test(d: Deployment, traffic: Traffic, rule: Placement, load: float) -> list[Answer]:
     answers = [
         Answer("Runs on vLLM", d.engine == "vllm", d.engine),
         _known("Shares a GPU with other teams", d.needs_isolation, "needs_isolation", lambda v: not v),
+        _one_gpu(d),
     ]
     idle_question, peak_question = "Idle at least half the time", "One copy serves the peak"
     if d.new:
@@ -171,9 +176,8 @@ def _sleep_test(d: Deployment, traffic: Traffic, rule: Placement, load: float) -
         if d.capacity is None:
             answers.append(Answer(peak_question, None, "capacity"))
         else:
-            work = zip(traffic.rps, traffic.in_progress, strict=True)
-            loads = [v for v in (demand(r, p, d.capacity) for r, p in work) if not math.isnan(v)]
-            answers.append(Answer(peak_question, max(loads) < load, f"peak {max(loads):.0%} of one copy"))
+            peak = max(v for v in traffic.demands(d.capacity) if not math.isnan(v))
+            answers.append(Answer(peak_question, peak < load, f"peak {peak:.0%} of one copy"))
     answers.append(_wake_answer(d, rule))
     answers.append(_known("Accepts an outage", d.outage_accepted, "outage_accepted", bool))
     return answers
@@ -190,15 +194,19 @@ def _wake_answer(d: Deployment, rule: Placement) -> Answer:
     return Answer(question, d.accepted_wait_s >= wake, f"wake {wake:g} s ({source}), accepts {d.accepted_wait_s:g} s")
 
 
-def _slice_test(d: Deployment, gpu: GpuType) -> tuple[list[Answer], str | None]:
-    one_gpu = Answer("One copy fits one GPU", d.gpus_per_copy == 1, f"{d.gpus_per_copy} GPUs per copy")
+def _slice_test(d: Deployment, gpu: GpuType) -> tuple[list[Answer], Slice | None]:
+    one_gpu = _one_gpu(d)
     question = "Weights fill at most half a slice"
     if d.weights_gb is None:
         return [one_gpu, Answer(question, None, "weights_gb")], None
     fitting = [s for s in gpu.slices if d.weights_gb <= s.memory_gb / 2]
     smallest = min(fitting, key=lambda s: s.memory_gb, default=None)
     detail = f"{d.weights_gb:g} GB" + (f" → {smallest.profile}" if smallest else ", no slice is large enough")
-    return [one_gpu, Answer(question, smallest is not None, detail)], smallest.profile if smallest else None
+    return [one_gpu, Answer(question, smallest is not None, detail)], smallest
+
+
+def _one_gpu(d: Deployment) -> Answer:
+    return Answer("One copy fits one GPU", d.gpus_per_copy == 1, f"{d.gpus_per_copy} GPUs per copy")
 
 
 def _known(question: str, value: bool | None, field: str, passes) -> Answer:
@@ -208,6 +216,17 @@ def _known(question: str, value: bool | None, field: str, passes) -> Answer:
 
 
 # --- Headroom (N+1 rule) ----------------------------------------------------
+
+
+def covered(company: Company, deployment: Deployment) -> bool:
+    """Its floor copies have room elsewhere when their machine fails."""
+    return company.scaler.headroom_scope == "all" or deployment.outage_accepted is False
+
+
+def lost_floor_copies(copies_on: Mapping[str, int], failed: str, floor: int) -> int:
+    """Floor copies to start elsewhere when the machine `failed` fails."""
+    here = copies_on.get(failed, 0)
+    return min(here, max(0, floor - (sum(copies_on.values()) - here)))
 
 
 @dataclass(frozen=True)

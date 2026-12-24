@@ -1,0 +1,126 @@
+{
+ "model": "Qwen/Qwen3-Reranker-0.6B",
+ "weights_gb": 1.2,
+ "cap_gb": 5,
+ "gpu": "GPU 0: NVIDIA A100 80GB PCIe",
+ "vllm": "0.35.0",
+ "cpus": 28,
+ "ram_gb": 833,
+ "start_s": 77.3,
+ "awake": {
+  "gpu_gb": 5.19,
+  "ram_gb": 7.78,
+  "first": {
+   "p50": 0.0303,
+   "p95": 0.0327,
+   "p99": 0.0327,
+   "count": 20
+  }
+ },
+ "cycles": [
+  {
+   "sleep_s": 0.216,
+   "asleep_gpu_gb": 0.82,
+   "asleep_ram_gb": 9.04,
+   "wake_s": 0.082,
+   "first_after_wake_s": 0.04,
+   "same_answer": false
+  },
+  {
+   "sleep_s": 0.083,
+   "asleep_gpu_gb": 0.82,
+   "asleep_ram_gb": 9.04,
+   "wake_s": 0.09,
+   "first_after_wake_s": 0.042,
+   "same_answer": false
+  },
+  {
+   "sleep_s": 0.081,
+   "asleep_gpu_gb": 0.82,
+   "asleep_ram_gb": 9.04,
+   "wake_s": 0.083,
+   "first_after_wake_s": 0.042,
+   "same_answer": true
+  },
+  {
+   "sleep_s": 0.08,
+   "asleep_gpu_gb": 0.82,
+   "asleep_ram_gb": 9.04,
+   "wake_s": 0.082,
+   "first_after_wake_s": 0.038,
+   "same_answer": true
+  },
+  {
+   "sleep_s": 0.075,
+   "asleep_gpu_gb": 0.82,
+   "asleep_ram_gb": 9.04,
+   "wake_s": 0.088,
+   "first_after_wake_s": 0.041,
+   "same_answer": false
+  },
+  {
+   "sleep_s": 0.081,
+   "asleep_gpu_gb": 0.82,
+   "asleep_ram_gb": 9.04,
+   "wake_s": 0.083,
+   "first_after_wake_s": 0.039,
+   "same_answer": false
+  }
+ ],
+ "speed": [
+  {
+   "workers": 1,
+   "rps": 29.31,
+   "tokens_per_s": 0,
+   "first": {
+    "p50": 0.0348,
+    "p95": 0.0401,
+    "p99": 0.0421,
+    "count": 352
+   },
+   "total": {
+    "p50": 0.0348,
+    "p95": 0.0401,
+    "p99": 0.0421,
+    "count": 352
+   },
+   "errors": 0
+  },
+  {
+   "workers": 8,
+   "rps": 111.18,
+   "tokens_per_s": 0,
+   "first": {
+    "p50": 0.0755,
+    "p95": 0.0843,
+    "p99": 0.0999,
+    "count": 1340
+   },
+   "total": {
+    "p50": 0.0755,
+    "p95": 0.0843,
+    "p99": 0.0999,
+    "count": 1340
+   },
+   "errors": 0
+  },
+  {
+   "workers": 32,
+   "rps": 114.63,
+   "tokens_per_s": 0,
+   "first": {
+    "p50": 0.2734,
+    "p95": 0.302,
+    "p99": 0.3285,
+    "count": 1399
+   },
+   "total": {
+    "p50": 0.2734,
+    "p95": 0.302,
+    "p99": 0.3285,
+    "count": 1399
+   },
+   "errors": 0
+  }
+ ]
+}

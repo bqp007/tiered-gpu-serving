@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#1f2328" role="img" aria-labelledby="t d">
+  <title id="t">Connections, ports and credentials</title>
+  <desc id="d">Which machine opens a connection to which, on which port, and with what credential.</desc>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#1f2328"/></marker><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#0b6bcb"/></marker></defs>
+  <rect width="960" height="560" fill="#fff"/>
+  <text x="20" y="28" font-size="14" text-anchor="start" fill="#1f2328">Every arrow is one connection to allow in the firewall. It starts at the machine that opens it.</text>
+  <rect x="20" y="200" width="150" height="80" rx="5" fill="#f3f5f7" stroke="#1f2328" stroke-width="1.4"/>
+  <text x="95.0" y="236" text-anchor="middle" font-size="15" font-weight="600">Clients</text>
+  <text x="95.0" y="256" text-anchor="middle" font-size="13" fill="#57606a">or your gateway</text>
+  <rect x="300" y="170" width="230" height="140" rx="5" fill="#f3f5f7" stroke="#1f2328" stroke-width="1.4"/>
+  <text x="415.0" y="211" text-anchor="middle" font-size="15" font-weight="600">Router machines, 2</text>
+  <text x="415.0" y="230" text-anchor="middle" font-size="13" fill="#57606a">Traefik :80 and :8080</text>
+  <text x="415.0" y="247" text-anchor="middle" font-size="13" fill="#57606a">tgs-machine</text>
+  <text x="415.0" y="264" text-anchor="middle" font-size="13" fill="#57606a">keepalived: one shared</text>
+  <text x="415.0" y="281" text-anchor="middle" font-size="13" fill="#57606a">address</text>
+  <rect x="690" y="60" width="250" height="150" rx="5" fill="#f3f5f7" stroke="#1f2328" stroke-width="1.4"/>
+  <text x="815.0" y="98" text-anchor="middle" font-size="15" font-weight="600">GPU machines</text>
+  <text x="815.0" y="116" text-anchor="middle" font-size="13" fill="#57606a">copies :9000 + GPU</text>
+  <text x="815.0" y="134" text-anchor="middle" font-size="13" fill="#57606a">sleep group :8100, :8101</text>
+  <text x="815.0" y="150" text-anchor="middle" font-size="13" fill="#57606a">DCGM exporter :9400</text>
+  <text x="815.0" y="168" text-anchor="middle" font-size="13" fill="#57606a">tgs-machine</text>
+  <text x="815.0" y="184" text-anchor="middle" font-size="13" fill="#57606a">one compose file per deployment</text>
+  <rect x="300" y="430" width="230" height="100" rx="5" fill="#f3f5f7" stroke="#1f2328" stroke-width="1.4"/>
+  <text x="415.0" y="468" text-anchor="middle" font-size="15" font-weight="600">Scaler</text>
+  <text x="415.0" y="487" text-anchor="middle" font-size="13" fill="#57606a">company, deployments, groups</text>
+  <text x="415.0" y="504" text-anchor="middle" font-size="13" fill="#57606a">SSH key, Prometheus token</text>
+  <rect x="690" y="430" width="250" height="100" rx="5" fill="#f3f5f7" stroke="#1f2328" stroke-width="1.4"/>
+  <text x="815.0" y="476" text-anchor="middle" font-size="15" font-weight="600">Prometheus and Grafana</text>
+  <text x="815.0" y="496" text-anchor="middle" font-size="13" fill="#57606a">the ones you have</text>
+  <path d="M170 240H298" fill="none" stroke="#0b6bcb" stroke-width="1.6" marker-end="url(#b)"/>
+  <text x="234" y="230" font-size="13" text-anchor="middle" fill="#57606a">HTTP(S) :80</text>
+  <text x="234" y="262" font-size="13" text-anchor="middle" fill="#57606a">key only if</text>
+  <text x="234" y="278" font-size="13" text-anchor="middle" fill="#57606a">you want one</text>
+  <path d="M530 200H640V120H688" fill="none" stroke="#0b6bcb" stroke-width="1.6" marker-end="url(#b)"/>
+  <text x="545" y="191" font-size="13" text-anchor="start" fill="#57606a">HTTP; + key</text>
+  <text x="545" y="220" font-size="13" text-anchor="start" fill="#57606a">for a group</text>
+  <path d="M380 430V312" fill="none" stroke="#1f2328" stroke-width="1.6" marker-end="url(#a)"/>
+  <text x="370" y="366" font-size="13" text-anchor="end" fill="#57606a">SSH :22, this key can only run</text>
+  <text x="370" y="383" font-size="13" text-anchor="end" fill="#57606a">tgs-machine; HTTP :8080</text>
+  <path d="M470 430V390H740V212" fill="none" stroke="#1f2328" stroke-width="1.6" marker-end="url(#a)"/>
+  <text x="482" y="380" font-size="13" text-anchor="start" fill="#57606a">SSH :22, same key;</text>
+  <text x="482" y="409" font-size="13" text-anchor="start" fill="#57606a">HTTP: copies&#x27; health</text>
+  <path d="M530 490H688" fill="none" stroke="#1f2328" stroke-width="1.6" marker-end="url(#a)"/>
+  <text x="609" y="480" font-size="13" text-anchor="middle" fill="#57606a">HTTP(S), token</text>
+  <text x="609" y="508" font-size="13" text-anchor="middle" fill="#57606a">if it asks for one</text>
+  <path d="M880 430V212" fill="none" stroke="#1f2328" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a)"/>
+  <text x="872" y="300" font-size="13" text-anchor="end" fill="#57606a">scrapes :9000+,</text>
+  <text x="872" y="317" font-size="13" text-anchor="end" fill="#57606a">:8101, :9400</text>
+  <path d="M690 455H652V292H532" fill="none" stroke="#1f2328" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a)"/>
+  <text x="662" y="335" font-size="13" text-anchor="start" fill="#57606a">scrapes</text>
+  <text x="662" y="352" font-size="13" text-anchor="start" fill="#57606a">:8080</text>
+  <text x="20" y="500" font-size="13" text-anchor="start" fill="#1f2328" font-weight="600">Never needed:</text>
+  <text x="20" y="518" font-size="13" text-anchor="start" fill="#57606a">Docker socket over the network,</text>
+  <text x="20" y="536" font-size="13" text-anchor="start" fill="#57606a">a shell, a cloud account</text>
+</svg>
