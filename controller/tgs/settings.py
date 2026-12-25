@@ -96,7 +96,7 @@ class RouterInstance:
 class Router:
     domain: str  # a deployment's host name is <deployment>.<domain>
     instances: tuple[RouterInstance, ...]
-    max_body_mb: int = 32  # of a request that may go to another copy: the router keeps it until the answer starts
+    max_body_mb: int = 32  # of a request: the router keeps the body until the answer starts, to ask another copy
 
 
 @dataclass(frozen=True)

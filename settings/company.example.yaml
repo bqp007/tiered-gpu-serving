@@ -17,7 +17,7 @@ router:
   instances:
     - {address: router-1.internal, api_url: "http://router-1.internal:8080"}
     - {address: router-2.internal, api_url: "http://router-2.internal:8080"}
-  # max_body_mb: 32  # largest request that can go to another copy: the router keeps it until the answer starts
+  # max_body_mb: 32  # largest request: the router keeps the body until the answer starts, to ask another copy
 
 gpu_types:  # any names; `slices` only for a card with MIG that you cut
   H100-80GB:

@@ -35,6 +35,9 @@ Traefik asks each copy every second whether it can answer. When an answer fails 
 For this, Traefik keeps the body of a request in memory until the answer begins, so it refuses a body above
 `router.max_body_mb` (32) with 413. An answer that has begun ends when its copy fails.
 
+Traefik warns in its log that `errors.maxRequestBodyBytes` is -1. This is on purpose: the limit is checked before, and a
+second one there would reserve its full size in memory for each request.
+
 One failure loses requests: a whole container or machine hangs, but still accepts connections. Traefik takes it out of
 the route within about 5 s. Requests that it accepted before that get no answer, so give your clients a time limit.
 

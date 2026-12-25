@@ -36,7 +36,7 @@ class Route:
     urls: frozenset[str]
     limit: int | None = None  # requests in progress
     rule: str | None = None  # which requests are for the deployment
-    max_body_bytes: int | None = None  # of a request that can go to another copy
+    max_body_bytes: int | None = None  # of a request
     sleeping: bool = False  # what these copies cannot take goes to its copies in sleep groups
 
 

@@ -33,13 +33,13 @@ def to_sleeping_copies(company: Company, d: Deployment, key: str) -> dict:
     for service, group_name in zip(sleeping_services(d), d.sleep_groups, strict=True):
         group = company.sleep_groups[group_name]
         services[service] = _balancer([company.url(group.machine, str(group.gpu))], f"/health/{name}")
-    middlewares = {f"{name}-key": _header("X-Sleep-Group-Key", key)}
+    middlewares = {f"{name}-size": _size(company), f"{name}-key": _header("X-Sleep-Group-Key", key)}
     if len(d.sleep_groups) == 2:
         middlewares[f"{name}-if-free"] = _header("X-Tgs-If-Free", "yes")
         services[f"{name}-1-if-free"] = services[f"{name}-1"] | {"middlewares": [f"{name}-if-free"]}
-        services[f"{name}-2-then-1"] = _failover(company, f"{name}-2", f"{name}-1", FAILED)
-        services[f"{name}-sleeping"] = _failover(company, f"{name}-1-if-free", f"{name}-2-then-1", FAILED)
-    router = {"rule": _rule(company, d), "service": f"{name}-sleeping", "middlewares": [f"{name}-key"]}
+        services[f"{name}-2-then-1"] = _failover(f"{name}-2", f"{name}-1", FAILED)
+        services[f"{name}-sleeping"] = _failover(f"{name}-1-if-free", f"{name}-2-then-1", FAILED)
+    router = {"rule": _rule(company, d), "service": f"{name}-sleeping", "middlewares": [f"{name}-size", f"{name}-key"]}
     return {"http": {"routers": {f"{name}-sleeping": router}, "middlewares": middlewares, "services": services}}
 
 
@@ -57,19 +57,20 @@ def to_own_copies(company: Company, d: ManagedDeployment) -> dict:
     router = {"rule": _rule(company, d), "priority": 1000, "service": f"{name}-copies"}
     middlewares, services = {f"{name}-limit": limit}, {f"{name}-copies": copies}
     if d.sleep_groups:
-        services[f"{name}-first"] = _failover(company, f"{name}-copies", f"{name}-sleeping", ["429", *FAILED])
-        router |= {"service": f"{name}-first", "middlewares": [f"{name}-key"]}
+        services[f"{name}-first"] = _failover(f"{name}-copies", f"{name}-sleeping", ["429", *FAILED])
+        router |= {"service": f"{name}-first", "middlewares": [f"{name}-size", f"{name}-key"]}
     else:
+        middlewares[f"{name}-size"] = _size(company)
         middlewares[f"{name}-again"] = {
             "retry": {
                 "attempts": 3,
                 "initialInterval": "1s",  # by then, the health check has found the failed copy
                 "status": FAILED,
                 "retryNonIdempotentMethod": True,
-                "maxRequestBodyBytes": _max_body_bytes(company),
+                "maxRequestBodyBytes": -1,  # see _size
             }
         }
-        router["middlewares"] = [f"{name}-again"]
+        router["middlewares"] = [f"{name}-size", f"{name}-again"]
     return {"http": {"routers": {f"{name}-copies": router}, "middlewares": middlewares, "services": services}}
 
 
@@ -87,6 +88,12 @@ def _max_body_bytes(company: Company) -> int:
     return company.router.max_body_mb * 1_000_000
 
 
+def _size(company: Company) -> dict:
+    """The only limit for a body: `retry` and `failover` would reserve a limit of theirs in full for each request."""
+    limit = _max_body_bytes(company)
+    return {"buffering": {"maxRequestBodyBytes": limit, "memRequestBodyBytes": limit, "disableResponseBuffer": True}}
+
+
 def _header(name: str, value: str) -> dict:
     return {"headers": {"customRequestHeaders": {name: value}}}
 
@@ -96,8 +103,8 @@ def _balancer(urls: list[str], health: str) -> dict:
     return {"loadBalancer": {"servers": [{"url": url} for url in urls], "healthCheck": check}}
 
 
-def _failover(company: Company, service: str, fallback: str, status: list[str]) -> dict:
-    errors = {"status": status, "maxRequestBodyBytes": _max_body_bytes(company)}
+def _failover(service: str, fallback: str, status: list[str]) -> dict:
+    errors = {"status": status, "maxRequestBodyBytes": -1}  # see _size
     return {"failover": {"service": service, "fallback": fallback, "errors": errors}}
 
 
@@ -113,14 +120,12 @@ def read(traefik: dict[str, Any]) -> dict[str, Route]:
         name = key.removesuffix("-copies@file")
         if name == key:
             continue
-        first = services.get(f"{name}-first@file")
-        again = first["failover"]["errors"] if first else middlewares.get(f"{name}-again@file", {}).get("retry", {})
         routes[name] = Route(
             urls=frozenset(server["url"] for server in service["loadBalancer"].get("servers", [])),
             limit=middlewares.get(f"{name}-limit@file", {}).get("inFlightReq", {}).get("amount"),
             rule=routers.get(f"{name}-copies@file", {}).get("rule"),
-            max_body_bytes=again.get("maxRequestBodyBytes"),
-            sleeping=first is not None,
+            max_body_bytes=middlewares.get(f"{name}-size@file", {}).get("buffering", {}).get("maxRequestBodyBytes"),
+            sleeping=f"{name}-first@file" in services,
         )
     return routes
 

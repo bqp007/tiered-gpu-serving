@@ -1009,7 +1009,7 @@ scaler: {mode: dry_run}</code></pre>
 <tr><td>A model joins, changes or leaves</td><td>Yes</td><td>Yes</td><td>Join&nbsp;only</td><td>The other members go on</td></tr>
 <tr><td>Wrong keys and operator calls</td><td>Yes</td><td>Yes</td><td>–</td><td>Refused</td></tr>
 <tr class="group"><td colspan="5">Change of tier</td></tr>
-<tr><td>A deployment goes through all three tiers and back, with traffic</td><td>–</td><td>Yes</td><td>–</td><td>133 of 133 requests answered, longest wait 0.1&nbsp;s</td></tr>
+<tr><td>A deployment goes through all three tiers and back, with traffic</td><td>–</td><td>Yes</td><td>–</td><td>119 of 119 requests answered, longest wait 0.1&nbsp;s</td></tr>
 <tr><td>A member becomes too busy to share</td><td>–</td><td>Yes</td><td>–</td><td>It gets a free GPU, and gives it back. No request failed</td></tr>
 <tr class="group"><td colspan="5">Router and scaler</td></tr>
 <tr><td>Traffic grows, falls, or passes the capacity</td><td>Yes</td><td>Yes</td><td>–</td><td>Copies follow within minutes. A sleeping copy takes the excess, if there is one. Else it gets 429 at once</td></tr>
@@ -1098,12 +1098,12 @@ scaler: {mode: dry_run}</code></pre>
 <figcaption><strong>Figure 2.</strong> Traffic grows and falls within 14 minutes. The floor is two copies, because this deployment accepts no outage. A copy starts when the traffic passes 70% of the copies that serve. Recorded in an earlier run of the same scenario.</figcaption></figure>
 <ul>
 <li><strong>Growth takes minutes.</strong> A third copy served 178&nbsp;s after the traffic rose. With a real model, add the time of its cold start. Until then, a sleeping copy takes the excess. In the simulation, a burst of 60 requests against a limit of 32 was answered in full. Without a sleeping copy, the excess gets 429.</li>
-<li><strong>A copy freezes:</strong> all 60 requests of the test were answered, and the longest wait was 3.3&nbsp;s.</li>
-<li><strong>A whole container hangs, <code>tgs-gpu</code> included:</strong> the router's health check found it after 3&nbsp;s. Of the four requests until then, one got no answer and one was cut. The other copy answered all later ones.</li>
+<li><strong>A copy freezes:</strong> all 69 requests after it were answered, and the longest wait was 3.5&nbsp;s.</li>
+<li><strong>A whole container hangs, <code>tgs-gpu</code> included:</strong> the router's health check found it after 3&nbsp;s. The answer in progress was cut, and of the three requests until then, one got no answer. The other copy answered all later ones.</li>
 <li><strong>A machine is lost:</strong> the other copy answered at once, and no request failed. After 296&nbsp;s, two copies served again, on the machine that was left.</li>
-<li><strong>A router is lost:</strong> the second one took over the address within 10&nbsp;s. In that time, two of nine requests got no connection. A client that tries again reaches the second router.</li>
-<li><strong>A change of tier:</strong> <code>tgs apply</code> took 12 to 17&nbsp;s for each of three changes, plus the cold start of a real model. All 133 requests in this time were answered, the slowest after 0.1&nbsp;s.</li>
-<li><strong>A lent GPU:</strong> a member that became too busy to share had its own GPU after 218&nbsp;s, and gave it back 120&nbsp;s after its traffic fell.</li>
+<li><strong>A router is lost:</strong> the second one took over the address within 10&nbsp;s. In that time, two of twelve requests got no connection. A client that tries again reaches the second router.</li>
+<li><strong>A change of tier:</strong> <code>tgs apply</code> took 12&nbsp;s for each of three changes, plus the cold start of a real model. All 119 requests in this time were answered, the slowest after 0.1&nbsp;s.</li>
+<li><strong>A lent GPU:</strong> a member that became too busy to share had its own GPU after 211 to 279&nbsp;s, and gave it back 120 to 240&nbsp;s after its traffic fell, in four runs.</li>
 </ul>
 </div></section>
 

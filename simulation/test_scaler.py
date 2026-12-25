@@ -267,7 +267,11 @@ def test_a_broken_gpu_and_one_that_someone_else_uses_are_left_out(simulation):
     simulation.traffic(chat_large=10)  # four copies, on the four GPUs that are left
     simulation.wait("four copies serve", lambda: len(simulation.routed()) == 4 and balanced(simulation, 4), minutes=15)
     assert not left_out & set(simulation.running())
-    assert set(simulation.answers(NAME, began)) <= {200, 429}  # 429: more than two copies can take
+    simulation.wait(
+        "each request has its answer",
+        lambda: set(simulation.answers(NAME, began)) <= {200, 429},  # 429: more than two copies can take
+        minutes=1,
+    )
     for fault in faults:
         fault.unlink()
 

@@ -1,8 +1,10 @@
 """The routes that `tgs files` and tgs-machine write, on a real Traefik in Docker."""
 
+import http.client
 import http.server
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -123,7 +125,7 @@ def router(traefik, backends, company, deployments, tmp_path):
         company,
         machines={"one": Machine("host.docker.internal", "A100-80GB", 3, dedicated_gpus=(2,))},
         first_port=backends[0].server_port,
-        router=replace(company.router, domain="models.test", max_body_mb=1),
+        router=replace(company.router, domain="models.test", max_body_mb=32),
         sleep_groups={"one": SleepGroup("one", 0, 96), "two": SleepGroup("one", 1, 96)},
     )
     record = replace(deployments["chat-small"], name="small", copies=None, sleep_groups=("one", "two"))
@@ -161,6 +163,20 @@ def router(traefik, backends, company, deployments, tmp_path):
             with ThreadPoolExecutor(count) as pool:
                 return sorted(code for code, _ in pool.map(lambda _: self.ask(name), range(count)))
 
+        def announce(self, name, size):
+            """The answer to a request that has not sent its body yet."""
+            client = http.client.HTTPConnection(web.removeprefix("http://"), timeout=10)
+            client.putrequest("POST", "/v1/completions", skip_host=True)
+            client.putheader("Host", f"{name}.models.test")
+            client.putheader("Content-Length", str(size))
+            client.endheaders()
+            return client.getresponse().status
+
+        def memory_taken(self):
+            """In bytes, since Traefik began."""
+            with urllib.request.urlopen(f"{api}/metrics", timeout=10) as metrics:
+                return float(re.search(r"^go_memstats_alloc_bytes_total (\S+)", metrics.read().decode(), re.M)[1])
+
     return Router()
 
 
@@ -197,7 +213,6 @@ def test_the_second_copy_answers_when_the_main_copy_cannot(router):
         assert status == 200 and answer["copy"] == second.server_port and answer["size"] == 900_000
     main.status = 400  # the request is wrong: no other copy is asked
     assert router.ask("small")[0] == 400
-    assert router.ask("small", body=b"x" * 1_100_000)[0] == 413
     main.status = second.status = 503
     status, headers = router.ask("small")
     assert status == 503 and headers["Retry-After"] == "5"
@@ -206,6 +221,15 @@ def test_the_second_copy_answers_when_the_main_copy_cannot(router):
     main.shutdown()
     main.server_close()  # the group is lost
     assert router.ask("small")[1]["copy"] == second.server_port
+
+
+def test_a_request_takes_the_memory_of_its_own_body_and_one_above_the_limit_is_refused(router):
+    router.set_route("alone", 9, url_of(router.servers[2]))
+    before = router.memory_taken()
+    for name in ("alone", "small"):
+        assert router.ask_at_once(name, 9) == [200] * 9
+        assert router.announce(name, 32_000_001) == 413
+    assert router.memory_taken() - before < 32_000_000  # less than one body at the limit
 
 
 def test_only_the_main_copy_may_decline_because_it_is_busy(router):
