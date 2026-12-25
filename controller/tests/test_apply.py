@@ -6,7 +6,7 @@ import pytest
 from world import World
 
 from tgs.commands.apply import LOOK_EVERY_S, NotApplied, apply
-from tgs.connections.observer import Observer
+from tgs.connections.observer import MachineError, Observer
 
 
 class Command:
@@ -152,6 +152,40 @@ def test_it_is_not_done_while_the_machine_of_an_old_copy_does_not_answer(command
     chat.run()
     assert "  wait: gpu-c does not answer" in chat.said
     assert chat.requests[-1] == "stop chat-small 4" and chat.said[-1] == "chat-small: done"
+
+
+@pytest.mark.parametrize("tier, step", [("dedicated", "start"), ("sleep_group", "stop")])
+def test_a_step_that_the_scaler_has_just_done_is_done(command, tier, step):
+    chat = command(tier, copies=1)
+    if step == "stop":
+        chat.has_a_copy()
+    ask = chat.world.ask
+
+    def ask_after_the_scaler(user, address, request):
+        answer = ask(user, address, request)
+        if request.startswith(step):
+            raise MachineError(f"{address}: refused, nothing to {step}")
+        return answer
+
+    chat.world.ask = ask_after_the_scaler
+    chat.run()
+    assert chat.said[-1] == "chat-small: done"
+    assert sum(request.startswith(step) for request in chat.requests) == 1
+
+
+def test_a_step_that_a_machine_refuses_ends_it_with_the_reason(command):
+    chat = command("dedicated", copies=1)
+    ask = chat.world.ask
+
+    def ask_a_machine_that_starts_nothing(user, address, request):
+        if request.startswith("start"):
+            raise MachineError(f"{address}: no such image")
+        return ask(user, address, request)
+
+    chat.world.ask = ask_a_machine_that_starts_nothing
+    with pytest.raises(NotApplied, match="gpu-d.internal: no such image. Every copy in the route still serves"):
+        chat.run()
+    assert chat.waits == 1
 
 
 def test_it_asks_before_it_waits(command):
