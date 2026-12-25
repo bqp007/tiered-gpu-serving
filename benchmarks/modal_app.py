@@ -1,4 +1,4 @@
-"""Run a benchmark program on a rented GPU (modal.com), in the image of machines/gpu/Dockerfile.
+"""Run a benchmark program on a rented GPU (modal.com), in the image of gpu-proxy/Dockerfile.
 
     modal run benchmarks/modal_app.py::download                                           the weights, once
     GPU=... modal run --detach benchmarks/modal_app.py --job ID --args "one_model.py OUT chat-4b" --minutes 15
@@ -24,16 +24,15 @@ results = modal.Volume.from_name("tgs-bench", create_if_missing=True)
 weights = modal.Volume.from_name("tgs-bench-weights", create_if_missing=True)
 image = modal.Image.debian_slim()
 if modal.is_local():
-    machines = ROOT / "machines"
     image = (
-        modal.Image.from_dockerfile(machines / "gpu/Dockerfile", context_dir=machines / "gpu")
+        modal.Image.from_dockerfile(ROOT / "gpu-proxy/Dockerfile", context_dir=ROOT / "gpu-proxy")
         .entrypoint([])
         .run_commands("command -v python || ln -s $(command -v python3) /usr/local/bin/python", "python --version")
         .apt_install("tini")
         .dockerfile_commands("COPY --from=traefik:v3.8.3 /usr/local/bin/traefik /usr/local/bin/traefik")
-        .env({"HF_HUB_DISABLE_PROGRESS_BARS": "1", "PYTHONPATH": "/repo/control"})
-        .add_local_dir(ROOT / "control/tgs", "/repo/control/tgs")
-        .add_local_file(machines / "router/traefik.yaml", "/repo/machines/router/traefik.yaml")
+        .env({"HF_HUB_DISABLE_PROGRESS_BARS": "1", "PYTHONPATH": "/repo/controller"})
+        .add_local_dir(ROOT / "controller/tgs", "/repo/controller/tgs")
+        .add_local_file(ROOT / "router/traefik.yaml", "/repo/router/traefik.yaml")
     )
     for program in (ROOT / "benchmarks").glob("*.py"):
         image = image.add_local_file(program, f"{PROGRAMS}/{program.name}")

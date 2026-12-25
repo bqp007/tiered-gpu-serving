@@ -5,7 +5,7 @@
 | How fast does a real model wake, and what does it hold while it sleeps? | `one_model.py` | `one_model.json` in `results/a100` and `results/h100` |
 | What do clients see when a model joins, a server or a GPU fails, or many models are busy? | `sleep_groups.py` | `sleep_groups.json` in `results/a100` |
 | Does an answer go on correctly after a pause? | `pause.py` | `results/a10g/pause.json` |
-| Does the whole system survive faults, with SSH, Docker and two routers? | [The lab](../lab/README.md) | The test output |
+| Does the whole system survive faults, with SSH, Docker and two routers? | [The simulation](../simulation/README.md) | The test output |
 
 `summary.py` prints the tables of these files:
 
@@ -24,7 +24,7 @@ with random arrivals and a burst of up to 10 seconds, and is idle between them. 
 
 ## Run them
 
-On a machine with a GPU, in the image of [tgs-gpu](../machines/gpu/README.md):
+On a machine with a GPU, in the image of [tgs-gpu](../gpu-proxy/README.md):
 
 ```sh
 docker run --rm --gpus device=0 --shm-size 8g -v "$PWD/benchmarks:/b" -v /srv/hf-cache:/root/.cache/huggingface \
@@ -59,7 +59,7 @@ after. It also compares answers without a sleep, because some models give slight
 published runs, only the two second runs have that (`same_answer_without_sleep`).
 
 `sleep_groups.py` puts the models in two sleep groups, each with the second copies of the other. The files come from
-`tgs files`, and Traefik runs with the settings of `machines/router/`. In this order:
+`tgs files`, and Traefik runs with the settings of `router/`. In this order:
 
 1. The first model joins the others, which have traffic.
 2. The same requests go straight to vLLM, and through Traefik and `tgs-gpu`.

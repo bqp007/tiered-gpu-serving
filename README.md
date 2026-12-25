@@ -12,8 +12,8 @@ settings and endpoints, and the tests with their results.
 
 | Tier | What it gives | For |
 | --- | --- | --- |
-| [Sleep group](machines/gpu/README.md) | Several vLLM deployments share one GPU. Those in use are awake, the others wait in system RAM and wake for their next request. A second copy in another group answers when the first cannot | Deployments that are idle at least half the time |
-| [Warm slice](machines/gpu/slices/README.md) | A fixed part of a GPU (NVIDIA MIG) with its own memory and compute | Small models that must always answer at once |
+| [Sleep group](gpu-proxy/README.md) | Several vLLM deployments share one GPU. Those in use are awake, the others wait in system RAM and wake for their next request. A second copy in another group answers when the first cannot | Deployments that are idle at least half the time |
+| [Warm slice](docs/warm-slices.md) | A fixed part of a GPU (NVIDIA MIG) with its own memory and compute | Small models that must always answer at once |
 | Dedicated | Whole GPUs, a fixed number of copies or as many as the traffic needs | Everything else |
 
 ![Clients send requests to Traefik, which passes each one to a sleep group, a warm slice or a dedicated copy. The scaler reads the load from Prometheus, starts and stops copies, and writes the routes.](docs/overview.svg)
@@ -25,24 +25,39 @@ Every part is optional, and a deployment takes part only when its team agrees. A
 
 | Part | What it does | To leave it |
 | --- | --- | --- |
-| [Weekly report](control/README.md#the-weekly-report) | Measures traffic and suggests a tier per deployment. It changes nothing | Stop running it |
-| [Sleep groups](machines/gpu/README.md) and [warm slices](machines/gpu/slices/README.md) | As above | Change the tier in the record, then `tgs apply` |
-| [Scaler](control/README.md#the-scaler) | Each minute, follows the traffic with the number of copies, never above the forecast peak. Lends a free GPU to a sleep-group deployment that is too busy to share | Set `mode: pause`, or `copies` to a number |
+| [Weekly report](controller/README.md#the-weekly-report) | Measures traffic and suggests a tier per deployment. It changes nothing | Stop running it |
+| [Sleep groups](gpu-proxy/README.md) and [warm slices](docs/warm-slices.md) | As above | Change the tier in the record, then `tgs apply` |
+| [Scaler](controller/README.md#the-scaler) | Each minute, follows the traffic with the number of copies, never above the forecast peak. Lends a free GPU to a sleep-group deployment that is too busy to share | Set `mode: pause`, or `copies` to a number |
 
 It is not tied to one GPU type: a type is a name and a memory size in the settings. Sleep groups run on any NVIDIA GPU
-that runs vLLM. Warm slices need a GPU with [MIG](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/supported-gpus.html).
-The tests so far ran on A10, A100 and H100.
+that runs vLLM. Warm slices need a GPU with
+[MIG](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/supported-gpus.html). The tests so far ran on A10, A100
+and H100.
+
+## What is in each folder
+
+| Folder | What it does |
+| --- | --- |
+| [`controller/`](controller/README.md) | Decides which model gets which GPU, and starts and stops copies: the command `tgs` |
+| [`gpu-proxy/`](gpu-proxy/README.md) | Stands in front of one GPU, and wakes a model for its request: the program `tgs-gpu` |
+| [`router/`](router/README.md) | Sends each request to a copy: Traefik on two machines with one address |
+| [`monitoring/`](monitoring/README.md) | A Grafana dashboard, and what Prometheus reads |
+| [`settings/`](settings) | Examples of the files that you fill in |
+| [`simulation/`](simulation/README.md) | Runs and tests the whole system on one computer, without a GPU |
+| [`benchmarks/`](benchmarks/README.md) | Measures the speed on real GPUs, and keeps the results |
+| [`docs/`](docs) | The web page, the drawings, and how to [install](docs/install.md) all of this on your machines |
 
 ## Try it without a GPU
 
-The [lab](lab/README.md) runs the whole design on one computer with Docker. Only the models and the GPUs are stand-ins.
+The [simulation](simulation/README.md) runs the whole design on one computer with Docker. Only the models and the GPUs
+are stand-ins.
 
 ```sh
-docker compose -f lab/compose.yaml up --build -d
+docker compose -f simulation/compose.yaml up --build -d
 ```
 
-Then open <http://localhost:3000/d/tiered-gpu-serving> (user `admin`, password `lab`), raise the traffic, and watch the
-scaler add copies.
+Then open <http://localhost:3000/d/tiered-gpu-serving> (user `admin`, password `simulation`), raise the traffic, and
+watch the scaler add copies.
 
 ## Choose a tier
 
@@ -91,18 +106,18 @@ exporter.
 
 ```sh
 pip install .
-for name in company deployments; do cp config/$name.example.yaml config/$name.yaml; done
+for name in company deployments; do cp settings/$name.example.yaml settings/$name.yaml; done
 tgs check     # "4 machines, 4 deployments, 2 sleep groups: settings are valid"
 tgs files     # writes one folder for each machine to out/machines/
 ```
 
 | File | Content | Whose |
 | --- | --- | --- |
-| [`company.yaml`](config/company.example.yaml) | Machines, GPU types, sleep groups, routers, Prometheus, the scaler's rules | The operators' |
-| [`deployments.yaml`](config/deployments.example.yaml) | One record per deployment | Each team's record |
+| [`company.yaml`](settings/company.example.yaml) | Machines, GPU types, sleep groups, routers, Prometheus, the scaler's rules | The operators' |
+| [`deployments.yaml`](settings/deployments.example.yaml) | One record per deployment | Each team's record |
 
-Git ignores your two files. Then follow the guides of the [machines](machines/README.md), and [control](control/README.md)
-for the scaler and the change of a tier.
+Git ignores your two files. Then [install](docs/install.md) the programs on the machines, and use the
+[controller](controller/README.md) to change a tier or to start the scaler.
 
 ### Connections, keys and ports
 
@@ -110,10 +125,10 @@ for the scaler and the change of a tier.
 
 | Question | Answer |
 | --- | --- |
-| Which credentials exist? | One SSH key for `tgs`, limited to [five requests](machines/README.md#let-tgs-start-copies). One key per deployment in sleep groups, made by `tgs files`. Optional: a Prometheus token, `HF_TOKEN` for private models |
+| Which credentials exist? | One SSH key for `tgs`, limited to [five requests](docs/install.md#let-tgs-start-copies). One key per deployment in sleep groups, made by `tgs files`. Optional: a Prometheus token, `HF_TOKEN` for private models |
 | Who can reach Docker? | Root on each machine, as today. Nothing here uses the Docker socket over the network |
-| Do clients need a key? | No, unless [you want one](machines/router/README.md#access) |
-| Does it fit our gateway, HTTPS, Prometheus and Grafana? | Yes: [router](machines/router/README.md#access), [monitoring](machines/monitoring/README.md). It brings a [Grafana dashboard](machines/monitoring/dashboard.json) |
+| Do clients need a key? | No, unless [you want one](router/README.md#access) |
+| Does it fit our gateway, HTTPS, Prometheus and Grafana? | Yes: [router](router/README.md#access), [monitoring](monitoring/README.md). It brings a [Grafana dashboard](monitoring/dashboard.json) |
 | How do I find a missing port or permission before go-live? | `tgs check --connections` tries the connections of the control machine, and those of the routers to the sleep groups, and names what is missing |
 
 ## How it is tested
@@ -122,7 +137,7 @@ for the scaler and the change of a tier.
 | --- | --- | --- |
 | 233 fast tests | The rules, and every file and command that they produce | 20 s |
 | 33 tests with real programs | `tgs-gpu` with Go's race detector, Traefik, processes and ports | 5 minutes |
-| [29 lab scenarios](lab/README.md#the-scenarios) | Docker, SSH, sudo, two Traefik instances, Prometheus, Grafana, and faults on all of them | 1 h 45 min |
+| [29 scenarios in the simulation](simulation/README.md#the-scenarios) | Docker, SSH, sudo, two Traefik instances, Prometheus, Grafana, and faults on all of them | 1 h 45 min |
 | [GPU benchmark](benchmarks/README.md) | vLLM 0.35.0 with open models on A10, A100 and H100 | 5 to 50 minutes for each program |
 
 Not tested: warm slices on a real GPU, the scaler with real models, two GPU machines with a real network between them,
@@ -130,19 +145,10 @@ and models above 4 billion parameters in a sleep group with the present rules.
 
 ## Work on it
 
-| Folder | Why it exists |
-| --- | --- |
-| `control/` | Runs once for all machines: the settings, the rules, and every file that a machine gets |
-| `machines/` | What is installed on each kind of machine |
-| `config/` | The files that an operator edits |
-| `lab/` | Shows and tests the whole system on one computer |
-| `benchmarks/` | Measures what only a real GPU can show |
-| `docs/` | The web page (`index.html`), and the drawings of the guides |
-
 ```sh
 pip install -e . --group dev            # needs pip 25.1 or newer
 python3 -m pytest -m 'not integration'  # the fast tests
-./check.sh                              # before a commit: linters, all tests except the lab. Needs Go 1.26, Docker
+./check.sh                              # before a commit: linters, all but the simulation. Needs Go, Docker
 ```
 
 A change keeps these rules:

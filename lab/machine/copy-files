@@ -1,3 +1,0 @@
-#!/bin/sh
-# Brings the machine's folder of `tgs files` to its place, with the options that machines/README.md gives.
-exec rsync -a --no-owner --no-group --delete --exclude .env --exclude '*.copies.yaml' /files/ /etc/tiered-gpu-serving/

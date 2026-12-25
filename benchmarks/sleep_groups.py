@@ -4,7 +4,7 @@
 
 In this order: the model NEW joins the others, faults of the first and of the last of these others, then four traffic
 runs of SECONDS each. With one GPU, each group gets half of it. Writes OUT/sleep_groups.json. The models are in
-common.py. Needs Traefik and tini, and `control/` in PYTHONPATH.
+common.py. Needs Traefik and tini, and `controller/` in PYTHONPATH.
 """
 
 from __future__ import annotations
@@ -113,7 +113,7 @@ class Machine:
 
 
 class Fleet:
-    """The files of `tgs files` for two sleep groups, and one Traefik with the settings of machines/router."""
+    """The files of `tgs files` for two sleep groups, and one Traefik with the settings of router/."""
 
     def __init__(self, out: Path, names: list[str], members: int):
         """`names` are loaded from the start. More can join, up to `members`."""
@@ -143,7 +143,7 @@ class Fleet:
         routes.parent.mkdir(exist_ok=True)
         routes.symlink_to(self.files / "router/routes")
         with open(out / "traefik.log", "w") as log:
-            settings = "--configFile=/repo/machines/router/traefik.yaml"
+            settings = "--configFile=/repo/router/traefik.yaml"
             router = subprocess.Popen(["traefik", settings], stdout=log, stderr=log)
         time.sleep(5)
         if router.poll() is not None:

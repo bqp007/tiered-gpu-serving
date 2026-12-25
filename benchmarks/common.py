@@ -1,6 +1,6 @@
 """What the measurements share: the models, a client, a vLLM server, facts about the GPU, and the files of the results.
 
-Needs the packages of the image of machines/gpu/Dockerfile.
+Needs the packages of the image of gpu-proxy/Dockerfile.
 """
 
 from __future__ import annotations

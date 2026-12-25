@@ -3,9 +3,9 @@ __pycache__/
 .pytest_cache/
 *.egg-info/
 /out/
-/config/company.yaml
-/config/deployments.yaml
+/settings/company.yaml
+/settings/deployments.yaml
 /.ruff_cache/
-/lab/state/
-/control/ssh/
+/simulation/state/
+/controller/ssh/
 /.hypothesis/

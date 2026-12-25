@@ -8,7 +8,7 @@ import pytest
 
 from tgs.settings import load_company, load_deployments
 
-EXAMPLES = Path(__file__).parent / "config"
+EXAMPLES = Path(__file__).parent / "settings"
 
 
 @pytest.fixture
