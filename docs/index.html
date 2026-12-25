@@ -983,7 +983,7 @@ scaler: {mode: dry_run}</code></pre>
 <h2>1. What we tested, and with what</h2>
 <p>A GPU test costs money, and a test without a GPU cannot show how vLLM behaves. We therefore test on three levels:</p>
 <ul>
-<li><strong>Programs:</strong> the real <code>tgs-gpu</code>, <code>tgs-machine</code> and Traefik on one computer, with a small stand-in for vLLM. 33 tests, 2 more inside <code>tgs-gpu</code>, and 235 fast tests of the rules and files.</li>
+<li><strong>Programs:</strong> the real <code>tgs-gpu</code>, <code>tgs-machine</code> and Traefik on one computer, with a small stand-in for vLLM. 33 tests, 3 more inside <code>tgs-gpu</code>, and 235 fast tests of the rules and files.</li>
 <li><strong>Simulation:</strong> the whole system in containers on one computer. Real: Docker compose, SSH, two Traefik instances with one shared address, Prometheus, Grafana, the scaler and two sleep groups. Simulated: vLLM and the GPUs. 29 scenarios.</li>
 <li><strong>Real GPU:</strong> vLLM 0.35.0 with open models on rented NVIDIA A100, H100 and A10 GPUs.</li>
 </ul>

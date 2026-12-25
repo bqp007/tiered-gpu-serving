@@ -101,6 +101,9 @@ func launch(member MemberConfig) (*server, error) {
 // serve passes a request on. Until its answer has begun, the request fails when the server freezes, so that the router
 // can ask the second copy.
 func (s *server) serve(w http.ResponseWriter, r *http.Request, frozen context.Context) {
+	// Else Go closes the request when the answer begins. If the proxy has not read the end of the request by then, it
+	// closes the connection to vLLM, which cuts the answer.
+	http.NewResponseController(w).EnableFullDuplex()
 	ctx, cancel := context.WithCancelCause(r.Context())
 	defer cancel(nil)
 	stop := context.AfterFunc(frozen, func() { cancel(errFrozen) })
