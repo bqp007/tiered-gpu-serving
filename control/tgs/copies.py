@@ -63,11 +63,9 @@ def need_of(company: Company, d: ManagedDeployment, floor: int = 1, recent: Traf
 
 
 def _demand(minutes: Sequence[float]) -> tuple[float | None, float | None]:
-    """Now, and the highest. A gap before the latest minutes blocks a removal, not an addition."""
-    earlier, latest = minutes[:-LATEST_MINUTES], [v for v in minutes[-LATEST_MINUTES:] if not math.isnan(v)]
-    if not latest:
-        return None, None
-    return latest[-1], None if any(map(math.isnan, earlier)) else max([*earlier, *latest])
+    """Now, and the highest. A gap blocks a removal, not an addition."""
+    latest = [v for v in minutes[-LATEST_MINUTES:] if not math.isnan(v)]
+    return latest[-1] if latest else None, None if any(map(math.isnan, minutes)) else max(minutes)
 
 
 def too_busy_to_share(recent: Traffic, idle_share: float) -> bool | None:

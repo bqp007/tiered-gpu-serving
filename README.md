@@ -120,7 +120,7 @@ for the scaler and the change of a tier.
 
 | Check | What is real in it | Time |
 | --- | --- | --- |
-| 224 fast tests | The rules, and every file and command that they produce | 20 s |
+| 233 fast tests | The rules, and every file and command that they produce | 20 s |
 | 33 tests with real programs | `tgs-gpu` with Go's race detector, Traefik, processes and ports | 5 minutes |
 | [29 lab scenarios](lab/README.md#the-scenarios) | Docker, SSH, sudo, two Traefik instances, Prometheus, Grafana, and faults on all of them | 1 h 45 min |
 | [GPU benchmark](benchmarks/README.md) | vLLM 0.35.0 with open models on A10, A100 and H100 | 5 to 50 minutes for each program |

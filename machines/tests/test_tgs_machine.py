@@ -47,22 +47,30 @@ def machine(tmp_path):
 
 def test_a_copy_is_named_after_its_first_device(machine):
     done, calls = machine("start chat 3,1")
-    compose = ["docker", "compose", "-p", "tgs-chat_3", "-f", "chat.yaml"]
     assert done.returncode == 0, done.stderr
     command, variables = calls[-1]
-    version = variables.pop("TGS_VERSION")
-    assert command == [*compose, "up", "-d"]
+    assert command == ["docker", "compose", "-p", "tgs-chat_3", "-f", "chat.yaml", "up", "-d"]
+    assert variables.pop("TGS_VERSION")
     assert variables == {"TGS_DEPLOYMENT": "chat", "TGS_DEVICES": "3,1", "TGS_PORT": "9030"}
-    done, calls = machine("stop chat 3", logs="out of memory\n")
-    assert json.loads(done.stdout) == {"log": "out of memory\n"}
-    assert [command[6:] for command, _ in calls] == [
-        ["logs", "--no-log-prefix", "--tail", "20"],
-        ["down", "--remove-orphans"],
-    ]
-    # Compose reads the file here too, so every variable has a value.
-    assert calls[1] == [[*compose, *calls[1][0][6:]], variables | {"TGS_DEVICES": "3", "TGS_VERSION": version}]
     _, [*_, [command, variables]] = machine("start chat 5:1")  # a slice
     assert command[3] == "tgs-chat_5-1" and (variables["TGS_DEVICES"], variables["TGS_PORT"]) == ("5:1", "9051")
+
+
+def test_only_a_copy_of_tgs_can_be_stopped(machine):
+    """machine.json names neither this deployment nor its GPU any more."""
+    labels = {"tgs.deployment": "old", "tgs.version": "1", "tgs.devices": "4,7", "tgs.port": "9040"}
+    state = {"Running": True, "StartedAt": "2027-01-15T09:00:00Z"}
+    answers = {"ps": "aaa\n", "inspect": json.dumps([{"Config": {"Labels": labels}, "State": state}])}
+    done, [_, _, *calls] = machine("stop old 4", **answers, logs="out of memory\n")
+    assert json.loads(done.stdout) == {"log": "out of memory\n"}
+    compose = ["docker", "compose", "-p", "tgs-old_4"]
+    assert [command for command, _ in calls] == [
+        [*compose, "logs", "--no-log-prefix", "--tail", "20"],
+        [*compose, "down", "--remove-orphans"],
+    ]
+    for request in ("stop old 7", "stop chat 4"):
+        done, calls = machine(request, **answers)
+        assert "no copy of" in done.stderr and not any("compose" in command for command, _ in calls)
 
 
 def test_list_shows_the_copies_of_tgs_and_every_gpu_in_use(machine, tmp_path):
@@ -94,7 +102,7 @@ def test_list_shows_the_copies_of_tgs_and_every_gpu_in_use(machine, tmp_path):
     [
         None, "deploy chat", "list extra", 'start chat "0', "start chat", "start chat 0 extra", "start other 0",
         "start chat 4", "start chat 0,4", "start chat 0,0", "start chat 5", "start chat 0; reboot",
-        "start chat $(id)", "stop other 0", "stop chat 4", "stop chat", "route chat 24 http://gpu-a:9000",
+        "start chat $(id)", "stop chat", "route chat 24 http://gpu-a:9000",
     ],
 )  # fmt: skip
 def test_a_request_that_machine_json_does_not_cover_runs_nothing(machine, request_):

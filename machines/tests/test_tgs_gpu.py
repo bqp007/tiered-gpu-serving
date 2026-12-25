@@ -206,15 +206,16 @@ def test_the_first_choice_passes_a_request_on_when_a_busy_member_would_pause(gro
     assert [h.result() for h in held] == [200, 200] and "asleep awake asleep" not in " ".join(group.names(C))
 
 
-def test_the_first_choice_passes_a_request_on_when_a_load_waits_for_a_busy_member(group, background):
+def test_a_request_is_passed_on_while_a_load_waits_for_a_busy_member(group, background):
     group.write((*MEMBERS, D))  # two are awake at most
     group.wait_ready(*MEMBERS, D)
     held = [background(group.ask, m, 66, stream=True) for m in (A, B)]
     time.sleep(0.5)
     group.kill(C)
     group.wait(lambda: not (group.ready(A) and group.ready(B)), 65)  # after a minute, one of them must let C in
-    status, took = group.timed(D, if_free=True)
-    assert status == 503 and took < 0.2
+    for first_choice in (True, False):
+        status, took = group.timed(D, if_free=first_choice)
+        assert status == 503 and took < 0.2 and not group.ready(D)
     assert [h.result() for h in held] == [200, 200]
     assert group.wait_ready(C).ask(C) == 200
 

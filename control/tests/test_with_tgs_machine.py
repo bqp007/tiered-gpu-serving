@@ -29,7 +29,7 @@ match sys.argv[1:]:
         labels = {f"tgs.{n}": os.environ[f"TGS_{n.upper()}"] for n in ("deployment", "version", "devices", "port")}
         state = {"Running": True, "StartedAt": "2027-01-15T09:00:00.123456789Z"}
         containers[project] = {"Config": {"Labels": labels}, "State": state}
-    case ["compose", "-p", project, "-f", _, "down", *_]:
+    case ["compose", "-p", project, "down", *_]:
         del containers[project]
 json.dump(containers, open(file, "w"))
 """
@@ -42,6 +42,8 @@ class RealMachines(World):
         super().__init__(company, deployments)
         self.root = root
         self.in_progress = 0
+        for old in [*root.glob("*/machine.json"), *root.glob("*/deployments/*")]:
+            old.unlink()
         for name, script in {"docker": DOCKER, "nvidia-smi": ""}.items():
             (root / name).write_text(f"#!{sys.executable}\n{script}")
             (root / name).chmod(0o755)
@@ -109,6 +111,17 @@ def test_a_deployment_goes_through_all_tiers_and_versions(run):
     for router in ("router-1.internal", "router-2.internal"):
         route = json.loads((machines.root / router / "routes/chat-small.copies.yaml").read_text())
         assert route["http"]["services"]["chat-small-copies"]["loadBalancer"]["servers"] == []
+
+
+@pytest.mark.parametrize(
+    "gpu_type, gpus", [("H100-80GB", [4]), ("A100-80GB", [5])], ids=["no deployment uses the machine", "another GPU"]
+)
+def test_a_copy_that_the_settings_do_not_allow_any_more_is_replaced(run, company, gpu_type, gpus):
+    assert copies(run(tier="dedicated", copies=1)) == {"tgs-chat-small_4"}
+    gpu_d = replace(company.machines["gpu-d"], dedicated_gpus=tuple(gpus))
+    company = replace(company, machines=company.machines | {"gpu-d": gpu_d})
+    machines = run(company, tier="dedicated", copies=1, gpu_type=gpu_type)
+    assert len(copies(machines)) == 1 and "tgs-chat-small_4" not in machines.containers("gpu-d.internal")
 
 
 def test_a_copy_never_replaces_a_sleep_group(run, company, deployments):

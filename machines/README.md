@@ -64,9 +64,10 @@ with an old `machine.json` or an old compose file of a deployment. It does not s
 `tgs apply` and the scaler reach a machine over SSH, with a key that can run one command: `tgs-machine`. They get no
 shell and no access to Docker, because whoever can use the Docker socket is root on the machine.
 
-`tgs-machine` answers five requests, for the deployments, devices and routes that `machine.json` names, and prints one
-JSON object. Whoever has the key can start and stop those copies and send those routes to any port of the GPU machines,
-and nothing else. So keep the key on the control machine only.
+`tgs-machine` answers five requests and prints one JSON object. It starts copies and writes routes only for the
+deployments, devices and routes that `machine.json` names, and stops only copies that it started. Whoever has the key
+can do that, can send those routes to any port of the GPU machines, and nothing else. So keep the key on the control
+machine only.
 
 | Request | On | What it does |
 | --- | --- | --- |

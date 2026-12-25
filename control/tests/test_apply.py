@@ -132,6 +132,37 @@ def test_it_is_not_done_while_a_new_copy_does_not_answer(command):
     assert chat.requests[-1] == "stop chat-small 4" and chat.said[-1] == "chat-small: done"
 
 
+@pytest.mark.parametrize("tier, devices", [("sleep_group", ["4"]), ("dedicated", ["4", "5"])])
+def test_it_is_not_done_while_the_requests_of_a_copy_that_has_to_go_are_unknown(command, tier, devices):
+    chat = command(tier, copies=1)
+    urls = [chat.has_a_copy(device=device) for device in devices]
+    chat.world.route_to(*urls, deployment="chat-small", limit=32)
+    chat.world.silent |= {f"{url}/metrics" for url in urls}
+    chat.after[2] = chat.world.silent.clear
+    chat.run()
+    assert len(chat.world.copies["gpu-c.internal"]) == len(devices) - 1 and chat.said[-1] == "chat-small: done"
+    assert any("device 4, does not say how many requests it has" in line for line in chat.said)
+
+
+def test_it_is_not_done_while_the_machine_of_an_old_copy_does_not_answer(command):
+    chat = command("sleep_group", copies=1)
+    chat.has_a_copy()
+    chat.after[1] = lambda: chat.world.silent.add("gpu-c.internal")  # the copy has left the route by then
+    chat.after[3] = chat.world.silent.clear
+    chat.run()
+    assert "  wait: gpu-c does not answer" in chat.said
+    assert chat.requests[-1] == "stop chat-small 4" and chat.said[-1] == "chat-small: done"
+
+
+def test_it_asks_before_it_waits(command):
+    chat = command("sleep_group", copies=1)
+    chat.has_a_copy()
+    chat.world.up.clear()  # so there is nothing to do yet
+    with pytest.raises(NotApplied, match="nothing changed"):
+        chat.run(confirm=False)
+    assert chat.waits == 0
+
+
 def test_a_lost_machine_does_not_stop_the_others_from_changing(command):
     chat = command("dedicated", copies=1)
     chat.world.silent.add("gpu-c.internal")  # it could run the copy too
@@ -143,6 +174,11 @@ def _full(world):
     world.busy = {"gpu-c.internal": ["4", "5"], "gpu-d.internal": ["4"]}
 
 
+def _full_or_silent(world):
+    _full(world)
+    world.silent.add("gpu-c.internal")
+
+
 def _old_files(world):
     world.settings["gpu-c.internal"]["devices"] = {"4": 9040}
 
@@ -151,9 +187,15 @@ def _old_files(world):
     "before, options, message",
     [
         (None, {"confirm": False}, "nothing changed"),
-        (_full, {}, "no room for 1 more x A100-80GB. Nothing changed"),
+        (_full, {}, "no room for 1 more x A100-80GB. Nothing changed$"),
+        (_full_or_silent, {}, "no room .* Nothing changed. These machines do not answer: gpu-c$"),
         (_old_files, {}, "nothing changed. gpu-c.internal.*not up to date: devices"),
         (lambda world: world.silent.add("router-1.internal"), {}, "nothing changed. router-1.internal: .*no answer"),
+        (
+            lambda world: world.silent.add("http://router-1.internal:8080/api"),
+            {},
+            "nothing changed. .* router-1.internal$",
+        ),
         (None, {"name": "docs-search"}, "no `copies` in its record"),
         (None, {"name": "chat-smal"}, "no record has the name chat-smal"),
     ],

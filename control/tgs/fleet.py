@@ -47,7 +47,7 @@ class Fleet:
     unsure: frozenset[str]  # machines that do not answer, but not for long enough to count as failed
     failed: frozenset[str]  # machines that have not answered for long enough
     routes: tuple[Mapping[str, Route] | None, ...]  # per Traefik instance; None: it did not answer
-    reached: frozenset[str] = frozenset()  # listed URLs whose health check in Traefik is good
+    reached: frozenset[str] = frozenset()  # URLs whose health check in Traefik is good
     doubtful: frozenset[tuple[str, str]] = frozenset()  # machine and device where a copy did not start
     sleeping: frozenset[str] = frozenset()  # deployments with a copy in a sleep group that can answer
 

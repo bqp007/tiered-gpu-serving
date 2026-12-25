@@ -296,6 +296,8 @@ func (g *Group) outOfReach(m *Member) error {
 	switch {
 	case m.retired, m.state == off, m.state == loading, m.state == leaving, m.state == asleep && g.loadInTheWay(m):
 		return errNotReady
+	case m.state == asleep && slices.ContainsFunc(g.members, func(o *Member) bool { return o.state == leaving }):
+		return errNotReady // a load has the next turn, as soon as the last answer of the leaving member ends
 	case m.server.frozen.Err() != nil:
 		return errFrozen
 	}

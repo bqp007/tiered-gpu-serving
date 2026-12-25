@@ -91,6 +91,7 @@ RULE = Scaler(add_at_load=0.7, remove_below_load=0.3)
         ([0.89, *[0.2] * 30], 3, 2),
         ([*[0.2] * 10, GAP, *[0.2] * 20], 3, 3),  # a gap blocks a removal
         ([*[0.2] * 10, GAP, *[2.0] * 20], 1, 3),  # but not an addition
+        ([*[0.2] * 30, GAP], 3, 3),  # also at the end
         ([*[0.2] * 28, *[2.0], *[GAP] * 2], 1, 3),  # the last value still counts
         ([*[2.0] * 28, *[GAP] * 3], 1, 1),  # now it is too old
         ([*[0.2] * 28, *[GAP] * 3], 3, 3),

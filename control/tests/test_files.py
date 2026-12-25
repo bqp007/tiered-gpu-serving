@@ -79,7 +79,8 @@ def test_writing_again_keeps_the_keys_and_removes_the_files_of_a_deployment_that
     write(chat_small=None)
     assert json.loads((out / "keys.json").read_text()) == {"search-rerank": before["search-rerank"]}
     assert not list(out.rglob("chat-small*")) and (out / "gpu-a.internal/deployments/chat-large.yaml").exists()
-    assert not (out / "gpu-c.internal/machine.json").exists()  # `tgs` may start nothing there now
+    machine = json.loads((out / "gpu-c.internal/machine.json").read_text())
+    assert machine["compose_files"] == {}  # `tgs` may start nothing there now, but still stop what runs
     write(chat_small=None, search_rerank=None)
     group = json.loads((out / "gpu-c.internal/sleep-groups/small-1/tgs-gpu.json").read_text())
     assert group["members"] == []  # the running group reads this, and stops its last server

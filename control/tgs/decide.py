@@ -78,7 +78,7 @@ class _Copies:
     starting: list[Copy] = field(default_factory=list)  # or silent, and not in the route
     failed: list[Copy] = field(default_factory=list)
     unsure: list[tuple[str, str]] = field(default_factory=list)  # listed: machine that does not answer now, URL
-    away_urls: list[str] = field(default_factory=list)  # on a failed machine, but Traefik still reaches them
+    away: list[tuple[str, str]] = field(default_factory=list)  # on a failed machine, but Traefik still reaches them
     foreign_urls: list[str] = field(default_factory=list)  # listed, but no copy that `tgs` started
 
     @staticmethod
@@ -104,7 +104,7 @@ class _Copies:
             elif machine in fleet.failed:
                 # A dead one must go: with each change of the route, Traefik sends to all entries until its next check.
                 if url in fleet.reached:
-                    has.away_urls.append(url)
+                    has.away.append((machine, url))
             else:
                 has.foreign_urls.append(url)
         return has
@@ -153,11 +153,10 @@ def _steps(company: Company, d: ManagedDeployment, need: Need, fleet: Fleet) -> 
         want = max(1, wanted)  # the last copy leaves only when a sleeping one can answer
     rolls_out = wanted > 0 and any(not c.current for c in has.serving)
     added = _copies_to_add(d, has, want, rolls_out)
-    removed = None
-    if has.running + (len(added) if rolls_out else 0) > want:
-        removed = _copy_to_remove(d, has.serving, added)
+    too_many = has.running + (len(added) if rolls_out else 0) > want
+    removed = _copy_to_remove(d, has.serving, added) if too_many else None
     reason = need.why(want)
-    route = _route(d, has, added, removed, want, reason)
+    route = _route(d, has, added, removed, want, reason, fleet)
     surplus = [c for c in has.waiting if c not in added]
     drained = [c for c in surplus if c.in_progress == 0 and None not in fleet.routes]
     return _Steps(
@@ -166,7 +165,7 @@ def _steps(company: Company, d: ManagedDeployment, need: Need, fleet: Fleet) -> 
         repairs=[_stop(c, "failed its checks") for c in has.failed],
         missing=_missing(company, d, need, has, want, rolls_out, reason),
         drained=[_stop(c, "left the route, no requests") for c in drained],
-        waits_for=_waits_for(d, has, surplus, wanted, fleet),
+        waits_for=_waits_for(d, has, surplus, wanted, fleet, stuck=too_many and removed is None),
     )
 
 
@@ -205,11 +204,11 @@ def _copy_to_remove(d: ManagedDeployment, serving: list[Copy], added: list[Copy]
 
 
 def _route(
-    d: ManagedDeployment, has: _Copies, added: list[Copy], removed: Copy | None, want: int, reason: str
+    d: ManagedDeployment, has: _Copies, added: list[Copy], removed: Copy | None, want: int, reason: str, fleet: Fleet
 ) -> SetRoute:
     urls = [c.url for c in [*has.serving, *added] if c is not removed]
-    urls += [url for _, url in has.unsure] + has.away_urls
-    if len(urls) < want:
+    urls += [url for _, url in [*has.unsure, *has.away]]
+    if len(urls) < want or (not urls and d.name not in fleet.sleeping):
         urls += has.foreign_urls  # copies started by hand serve until those of `tgs` do
     limit = max(1, len(urls)) * d.capacity.concurrent
     # Without any copy the route is empty, because the port of a failed copy may go to another deployment. Then a
@@ -234,7 +233,10 @@ def _missing(
         rank = Rank.LENT if d.tier == "sleep_group" else Rank.ABOVE_FLOOR if above else floor_rank
         missing.append(Missing(rank, d.priority, above, d.name, reason))
     if rolls_out and has.held == want:  # with fewer copies, the new one would stay as an extra copy
-        missing.append(Missing(Rank.NEW_VERSION, d.priority, 0, d.name, "replaces a copy of an old version"))
+        # What a deployment of a sleep group holds from an earlier tier is no lent GPU yet.
+        lent = d.tier == "sleep_group" and not any(_has_its_devices(c, company, d) for c in has.serving)
+        rank = Rank.LENT if lent else Rank.NEW_VERSION
+        missing.append(Missing(rank, d.priority, 0, d.name, "replaces a copy of an old version"))
     if least_copies(d) == 2 and has.held >= want and len(has.machines) == 1:
         # All copies went to one machine while the others were full. Low load removes the extra copy later.
         why = "all copies on one machine"
@@ -246,13 +248,20 @@ def _stop(copy: Copy, reason: str) -> Stop:
     return Stop(copy.deployment, copy.machine, copy.devices[0], reason)
 
 
-def _waits_for(d: ManagedDeployment, has: _Copies, surplus: list[Copy], wanted: int, fleet: Fleet) -> list[str]:
+def _waits_for(
+    d: ManagedDeployment, has: _Copies, surplus: list[Copy], wanted: int, fleet: Fleet, stuck: bool
+) -> list[str]:
+    """`stuck`: a copy has to leave the route, and none can be chosen."""
+
     def on(copy: Copy) -> str:
         return f"the copy on {copy.machine}, device {','.join(copy.devices)},"
 
     items = [f"{on(c)} is not ready yet" for c in has.starting if c.state == "starting"]
     items += [f"{on(c)} does not answer" for c in [*has.serving, *has.starting] if c.state == "silent"]
     items += [f"{machine} does not answer" for machine, _ in has.unsure]
+    items += [f"{machine} does not answer, but its copy still serves" for machine, _ in has.away]
+    if stuck:
+        items += [f"{on(c)} does not say how many requests it has" for c in has.serving if c.in_progress is None]
     items += [f"{on(c)} still has requests" for c in surplus if c.in_progress]
     if None in fleet.routes:
         items.append("a router does not answer, so the old copies stay")

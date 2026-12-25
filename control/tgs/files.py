@@ -59,16 +59,20 @@ def machine_settings(company: Company, deployments: dict[str, Deployment]) -> di
     """machine.json of each machine: all that tgs-machine may do there."""
     settings: dict[str, dict] = defaultdict(dict)
     own = managed(deployments)
+    if not own:
+        return settings
     for machine in company.machines.values():
+        if not machine.devices:
+            continue
         kinds = {*machine.devices.values()}
         # Of both tiers, so that a change of the tier needs no new file here.
         here = [d for d in own.values() if {device_kind(d.gpu_type), device_kind(d.gpu_type, d.slice)} & kinds]
-        if here:
-            settings[machine.address] |= {
-                "devices": {device: company.port(device) for device in machine.devices},
-                "compose_files": {d.name: d.compose_file or f"{FOLDER}/deployments/{d.name}.yaml" for d in here},
-            }
-    for instance in company.router.instances if own else ():
+        settings[machine.address] |= {
+            "devices": {device: company.port(device) for device in machine.devices},
+            # Maybe none: `tgs` still has to see and stop what ran there before.
+            "compose_files": {d.name: d.compose_file or f"{FOLDER}/deployments/{d.name}.yaml" for d in here},
+        }
+    for instance in company.router.instances:
         settings[instance.address] |= {
             "backends": sorted(machine.address for machine in company.machines.values() if machine.devices),
             "routes": {name: routes.to_own_copies(company, d) for name, d in own.items()},

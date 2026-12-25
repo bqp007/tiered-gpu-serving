@@ -999,7 +999,7 @@ chat-small: done</code></pre>
 <h2>1. What we tested, and with what</h2>
 <p>A GPU test costs money, and a test without a GPU cannot show how vLLM behaves. We therefore test on three levels:</p>
 <ul>
-<li><strong>Programs:</strong> the real <code>tgs-gpu</code>, <code>tgs-machine</code> and Traefik on one computer, with a small stand-in for vLLM. 31 tests, 2 more inside <code>tgs-gpu</code>, and 224 fast tests of the rules and files.</li>
+<li><strong>Programs:</strong> the real <code>tgs-gpu</code>, <code>tgs-machine</code> and Traefik on one computer, with a small stand-in for vLLM. 31 tests, 2 more inside <code>tgs-gpu</code>, and 233 fast tests of the rules and files.</li>
 <li><strong>Lab:</strong> the whole system in containers on one computer. Real: Docker compose, SSH, two Traefik instances with one shared address, Prometheus, Grafana, the scaler and two sleep groups. Simulated: vLLM and the GPUs. 29 scenarios.</li>
 <li><strong>Real GPU:</strong> vLLM 0.35.0 with open models on rented NVIDIA A100, H100 and A10 GPUs.</li>
 </ul>
@@ -1036,7 +1036,7 @@ chat-small: done</code></pre>
 <tr><td>A GPU is broken, or someone else uses it</td><td>–</td><td>Yes</td><td>–</td><td>The scaler leaves it alone</td></tr>
 <tr><td>Wrong settings, dry run, kill switch</td><td>–</td><td>Yes</td><td>–</td><td>No action, and the log says why</td></tr>
 <tr class="group"><td colspan="5">Rules and generated files</td></tr>
-<tr><td>Placement, fit, floor, ceiling, headroom, router and compose files</td><td>Yes</td><td>–</td><td>–</td><td>224 fast tests, in seconds</td></tr>
+<tr><td>Placement, fit, floor, ceiling, headroom, router and compose files</td><td>Yes</td><td>–</td><td>–</td><td>233 fast tests, in seconds</td></tr>
 </tbody></table></div>
 <p><strong>Not covered:</strong></p>
 <ul>
@@ -1154,7 +1154,8 @@ addEventListener('scroll',hide,{passive:true});
 }</script>
 <script>{for(const b of document.querySelectorAll('[data-copy]'))b.addEventListener('click',async()=>{const t=document.getElementById(b.dataset.copy).textContent;try{await navigator.clipboard.writeText(t);b.textContent='Copied'}catch(e){b.textContent='Copy failed'}setTimeout(()=>{b.textContent='Copy'},1600)})}</script>
 <script>{
-const small=matchMedia('(max-width:1119px)');for(const d of document.querySelectorAll('nav.toc details'))d.open=!small.matches;
+const small=matchMedia('(max-width:1119px)'),fit=()=>{for(const d of document.querySelectorAll('nav.toc details'))d.open=!small.matches};
+small.addEventListener('change',fit);fit();
 const links=[...document.querySelectorAll('nav.toc a')],marks=links.map(a=>document.getElementById(a.hash.slice(1)));
 const mark=()=>{let last=-1;marks.forEach((m,i)=>{if(m.offsetParent&&m.getBoundingClientRect().top<140)last=i});links.forEach((a,i)=>a.toggleAttribute('aria-current',i===last))};
 addEventListener('scroll',mark,{passive:true});addEventListener('hashchange',mark);mark();

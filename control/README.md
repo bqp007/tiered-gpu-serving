@@ -53,7 +53,7 @@ Run `tgs apply` in the same way, because the key is in this container only.
 
 The check prints one line per connection and names what is missing. The lines about Prometheus may say `FAILED` for a good
 reason: a deployment that does not run yet has no metrics, and the GPU queries need NVIDIA's DCGM exporter, which only
-the report uses.
+the report uses. A deployment also shows `FAILED` during the minutes in which the scaler starts or stops a copy of it.
 
 ## Change the tier of a deployment
 
@@ -78,9 +78,9 @@ the same way, after `tgs files` and a copy of the changed folders.
 
 | What happens | What is true then |
 | --- | --- |
-| No free device for the new copy | `no room`. Nothing changed |
+| No free device for the new copy | `no room`. Nothing changed. The message names the machines that do not answer |
 | A router does not answer, or the files on a machine are older than the settings | Nothing changed. The message names the machine |
-| A GPU machine does not answer | The new copy starts on another one. A copy on the lost machine counts as failed after three minutes |
+| A GPU machine does not answer | The new copy starts on another one. A copy on the lost machine counts as failed after three minutes. If Traefik still reaches it, it keeps serving, and the command waits for the machine |
 | The new copy does not get ready | It is stopped, its last log lines are shown, and the old copies serve |
 | No sleeping copy can answer yet | The command waits, and the last copy of its own keeps serving |
 | A step has no effect for a minute, or nothing changes for longer than a copy may take to start | The command ends and names what it waited for |

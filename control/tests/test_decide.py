@@ -270,6 +270,18 @@ def test_copies_started_by_hand_keep_serving_until_enough_of_the_scalers_own_cop
     assert seen == {(0, True), (1, True), (2, False)}
 
 
+def test_a_copy_started_by_hand_serves_until_a_sleeping_copy_can_answer(listed, deployments):
+    fleet = listed()
+    fleet.deployments = {"chat-small": deployments["chat-small"]}
+    by_hand = frozenset({"http://gpu-c.internal:8000"})
+    fleet.routes["chat-small"] = Route(by_hand)
+    for sleeping, urls in ((frozenset(), by_hand), (frozenset({"chat-small"}), frozenset())):
+        seen = replace(fleet.see(), sleeping=sleeping)
+        for action in plan_for(fleet.company, fleet.deployments, seen, "chat-small").actions:
+            fleet.do(action)
+        assert fleet.routes["chat-small"].urls == urls
+
+
 @pytest.mark.parametrize(
     "name, copies, load, gpus_on_b",
     [
@@ -377,7 +389,9 @@ def test_a_machine_that_missed_a_check_keeps_its_copies_and_a_failed_one_loses_t
     assert change.urls == (here[0].url,) and change.limit == 24 and start.machine == "gpu-a"
     # Only the scaler lost the machine: the copy there still serves its users, so it stays in the route.
     still_reached = replace(failed, reached=fleet.routes["large"].urls)
-    assert [type(a) for a in fleet.plan(*arguments, still_reached).actions] == [Start]
+    plan = fleet.plan(*arguments, still_reached)
+    assert [type(a) for a in plan.actions] == [Start]
+    assert plan.waits_for == {"large": "gpu-b does not answer, but its copy still serves"}
 
 
 def test_a_hand_started_copy_on_a_machine_that_tgs_does_not_use_leaves_the_route_too(listed):
@@ -573,6 +587,9 @@ def test_a_sleeping_deployment_borrows_only_a_gpu_that_nobody_else_needs(listed,
 
     busy, quiet = Need(1, 1), Need(0, 0)
     assert serving(chat=20.0, asleep=busy) == (4, 0)
-    assert fleet.free() == {"gpu-a": 1, "gpu-b": 1}  # the headroom of `large`
+    headroom = {"gpu-a": 1, "gpu-b": 1}  # of `large`
+    assert fleet.free() == headroom
+    fleet.do(Start("asleep", "gpu-c", ("4",), "in an earlier tier, on another type of GPU"))
+    assert serving(chat=20.0, asleep=busy) == (4, 1) and fleet.free() == headroom
     assert serving(chat=0.2, asleep=busy) == (1, 1)
     assert serving(chat=0.2, asleep=quiet) == (1, 0)

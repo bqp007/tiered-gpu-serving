@@ -25,7 +25,7 @@ class World:
         }
         self.copies = {address: [] for address, given in self.settings.items() if "devices" in given}
         self.routes = {address: {} for address, given in self.settings.items() if "routes" in given}
-        self.silent = set()  # addresses, URLs or machine names that do not answer
+        self.silent = set()  # addresses, servers or pages that do not answer
         self.up = {f"http://gpu-{m}:{port}" for m, port in (("c.internal", 9030), ("d.internal", 9000))}  # for Traefik
         self.busy = {}  # by address: devices in use by something else
         self.requests = []
@@ -65,7 +65,7 @@ class World:
     def get(self, url):
         address = url.split("/")[2].split(":")[0]
         server = url.rsplit("/", 1)[0]
-        if address in self.silent or server in self.silent:
+        if {address, server, url} & self.silent:
             return None
         if url.endswith("/health"):
             return None if server in self.loading else ""

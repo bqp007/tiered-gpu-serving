@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The only command that the SSH key of `tgs` may run on a GPU or router machine.
 
-It does nothing that machine.json does not name. Python 3.9 or newer, standard library only.
+It starts nothing that machine.json does not name, and stops only copies that it started. Python 3.9 or newer, standard
+library only.
 """
 
 from __future__ import annotations
@@ -74,16 +75,20 @@ def _show(config: dict[str, Any], args: list[str], folder: Path) -> dict[str, An
 
 
 def _list(config: dict[str, Any], args: list[str], folder: Path) -> dict[str, Any]:
-    [files] = _settings(config, "compose_files")
     _arguments(args, "list")
-    ids = _run("docker", "ps", "-aq", "--filter", "label=tgs.deployment").split()
-    containers = json.loads(_run("docker", "inspect", *ids)) if ids else []
+    copies = _copies(config)
     used = _run("nvidia-smi", "--query-gpu=index,memory.used", "--format=csv,noheader,nounits")
     memory = [line.split(",") for line in used.splitlines()]
-    return {
-        "copies": [_copy(c, files) for c in containers if all(label in c["Config"]["Labels"] for label in LABELS)],
-        "busy": [gpu.strip() for gpu, mib in memory if float(mib) > BUSY_MIB],  # also by programs of others
-    }
+    busy = [gpu.strip() for gpu, mib in memory if float(mib) > BUSY_MIB]  # also by programs of others
+    return {"copies": copies, "busy": busy}
+
+
+def _copies(config: dict[str, Any]) -> list[dict[str, Any]]:
+    """Also those of a deployment that machine.json does not name any more."""
+    [files] = _settings(config, "compose_files")
+    ids = _run("docker", "ps", "-aq", "--filter", "label=tgs.deployment").split()
+    containers = json.loads(_run("docker", "inspect", *ids)) if ids else []
+    return [_copy(c, files) for c in containers if all(label in c["Config"]["Labels"] for label in LABELS)]
 
 
 def _copy(container: dict[str, Any], files: dict[str, str]) -> dict[str, Any]:
@@ -106,44 +111,40 @@ def _version(compose_file: str) -> str:
 
 def _start(config: dict[str, Any], args: list[str], folder: Path) -> dict[str, Any]:
     deployment, devices = _arguments(args, "start <deployment> <device,device>")
+    ports, files = _settings(config, "devices", "compose_files")
     wanted = devices.split(",")
-    _allowed(config, deployment, wanted)
-    for copy in _list(config, [], folder)["copies"]:  # `tgs apply` and the scaler may want the same GPU
+    if deployment not in files:
+        raise Refused(f"unknown deployment {deployment!r}; machine.json has {sorted(files)}")
+    if len(set(wanted)) < len(wanted) or not set(wanted) <= set(ports):
+        raise Refused(f"devices must be different ones of {sorted(ports)}, not {devices!r}")
+    for copy in _copies(config):  # `tgs apply` and the scaler may want the same GPU
         if set(copy["devices"]) & set(wanted):
             raise Refused(f"{devices} is taken by a copy of {copy['deployment']}")
-    _compose(config, deployment, wanted, "up", "-d")
+    variables = {
+        "TGS_DEPLOYMENT": deployment,
+        "TGS_VERSION": _version(files[deployment]),
+        "TGS_DEVICES": devices,
+        "TGS_PORT": str(ports[wanted[0]]),
+    }
+    _compose(deployment, wanted[0], "-f", files[deployment], "up", "-d", **variables)
     return {}
 
 
 def _stop(config: dict[str, Any], args: list[str], folder: Path) -> dict[str, Any]:
+    """Without the compose file: it may name other services now, or be gone with its deployment."""
     deployment, device = _arguments(args, "stop <deployment> <first-device>")
-    log = _compose(config, deployment, [device], "logs", "--no-log-prefix", "--tail", "20")
-    # A new file may name its service differently.
-    _compose(config, deployment, [device], "down", "--remove-orphans")
+    if not any((copy["deployment"], copy["devices"][0]) == (deployment, device) for copy in _copies(config)):
+        raise Refused(f"no copy of {deployment!r} has {device!r} as its first device")
+    log = _compose(deployment, device, "logs", "--no-log-prefix", "--tail", "20")
+    _compose(deployment, device, "down", "--remove-orphans")
     return {"log": log}
 
 
-def _allowed(config: dict[str, Any], deployment: str, devices: list[str]) -> list[Any]:
-    ports, files = _settings(config, "devices", "compose_files")
-    if deployment not in files:
-        raise Refused(f"unknown deployment {deployment!r}; machine.json has {sorted(files)}")
-    if len(set(devices)) < len(devices) or not set(devices) <= set(ports):
-        raise Refused(f"devices must be different ones of {sorted(ports)}, not {','.join(devices)!r}")
-    return [ports, files]
-
-
-def _compose(config: dict[str, Any], deployment: str, devices: list[str], *command: str) -> str:
+def _compose(deployment: str, device: str, *command: str, **variables: str) -> str:
     """The first device names a copy and sets its port: a device never has two copies."""
-    ports, files = _allowed(config, deployment, devices)
-    variables = {
-        "TGS_DEPLOYMENT": deployment,
-        "TGS_VERSION": _version(files[deployment]),
-        "TGS_DEVICES": ",".join(devices),
-        "TGS_PORT": str(ports[devices[0]]),
-    }
     # No name has a "_", so a copy never has the project of a sleep group, which is tgs-<group>.
-    project = f"tgs-{deployment}_{devices[0].replace(':', '-')}"
-    return _run("docker", "compose", "-p", project, "-f", files[deployment], *command, **variables)
+    project = f"tgs-{deployment}_{device.replace(':', '-')}"
+    return _run("docker", "compose", "-p", project, *command, **variables)
 
 
 # --- Router machines --------------------------------------------------------

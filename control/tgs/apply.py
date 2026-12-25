@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from . import check
@@ -37,13 +38,20 @@ def apply(
     if problems := _old_files(company, deployments, name, observer):
         raise NotApplied("nothing changed. " + "; ".join(problems))
 
-    fleet = _look(company, deployments, observer)
-    plan = plan_for(company, deployments, fleet, name)
+    machines: set[str] = set()
+    fleet, plan = _look(company, deployments, name, observer, machines)
+    if None in fleet.routes:
+        routers = [
+            i.address for i, routes in zip(company.router.instances, fleet.routes, strict=True) if routes is None
+        ]
+        raise NotApplied(f"nothing changed. Traefik's API does not answer on {', '.join(routers)}")
     if plan.no_room[name]:
-        kind = deployments[name].device_kind
-        raise NotApplied(f"no room for {plan.no_room[name]} more x {kind}. Nothing changed")
+        problem = f"no room for {plan.no_room[name]} more x {deployments[name].device_kind}. Nothing changed"
+        if silent := sorted(fleet.unsure | fleet.failed):
+            problem += f". These machines do not answer: {', '.join(silent)}"
+        raise NotApplied(problem)
     say(_overview(deployments[name], fleet, plan))
-    if plan.actions and not confirm("Go on?"):
+    if (plan.actions or name in plan.waits_for) and not confirm("Go on?"):
         raise NotApplied("nothing changed")
 
     started: set[tuple[str, str]] = set()
@@ -60,8 +68,7 @@ def apply(
         _act(company, plan, fleet, name, observer, started)
         before = state
         wait(LOOK_EVERY_S)
-        fleet = _look(company, deployments, observer)
-        plan = plan_for(company, deployments, fleet, name)
+        fleet, plan = _look(company, deployments, name, observer, machines)
     if plan.no_room[name]:
         raise NotApplied(f"no room to replace the last copies of {name}. They still serve")
     say(f"{name}: done")
@@ -83,11 +90,20 @@ def _old_files(company: Company, deployments: dict[str, Deployment], name: str, 
     return problems
 
 
-def _look(company: Company, deployments: dict[str, Deployment], observer: Observer) -> Fleet:
+def _look(
+    company: Company, deployments: dict[str, Deployment], name: str, observer: Observer, machines: set[str]
+) -> tuple[Fleet, Plan]:
+    """`machines`: where this command saw a copy of the deployment; it grows here. While one of them does not answer,
+    a copy may still run there, also after it left the route."""
     try:
-        return observer.fleet(company, deployments, datetime.now(UTC))
+        fleet = observer.fleet(company, deployments, datetime.now(UTC))
     except NotSure as error:
         raise NotApplied(f"{error}. Run the command again to continue") from error
+    plan = plan_for(company, deployments, fleet, name)
+    machines |= {copy.machine for copy in fleet.copies if copy.deployment == name}
+    if name not in plan.waits_for and (silent := machines & fleet.unsure):
+        plan = replace(plan, waits_for={name: f"{', '.join(sorted(silent))} does not answer"})
+    return fleet, plan
 
 
 def _act(
@@ -144,4 +160,4 @@ def _words(action: Action) -> str:
         return f"start a copy on {action.machine}, device {','.join(action.devices)}"
     if isinstance(action, Stop):
         return f"stop the copy on {action.machine}, device {action.device}: {action.reason}"
-    return f"route: {', '.join(action.urls) if action.urls else 'its sleeping copies only'}"
+    return f"route: {', '.join(action.urls) or 'no copy of its own'}"

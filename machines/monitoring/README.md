@@ -6,9 +6,9 @@ Everything here reads metrics that vLLM, `tgs-gpu`, Traefik and NVIDIA's DCGM ex
 2. In Grafana, import [dashboard.json](dashboard.json) and choose your Prometheus.
 
 The dashboard shows the utilization and the memory of all GPUs. For all deployments or for the ones you choose, it shows
-requests, copies, waiting requests, time to first token, time to the full answer at the router, and refused or failed requests. For the
-sleep groups, it also shows the wait for an awake member, the requests that second copies got, the wakes and pauses, and
-the servers that ended.
+requests, copies, waiting requests, time to first token, time to the full answer at the router, and refused or failed
+requests. For the sleep groups, it also shows the wait for an awake member, the requests that second copies got, the
+wakes and pauses, and the servers that ended.
 
 | Setting | Rule |
 | --- | --- |
