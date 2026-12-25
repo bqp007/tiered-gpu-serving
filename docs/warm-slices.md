@@ -41,7 +41,8 @@ run [`tgs apply`](../controller/README.md#change-the-tier-of-a-deployment). `tgs
 on it, such as `6:1`, so the name stays when a reboot gives the slice a new ID.
 
 - One copy fits one GPU, and its weights fill at most half of the slice. The rest is for the KV cache.
-- Load-test one copy on the slice, at the deployment's context length and number of requests at once.
+- Its team says which slice is large enough for its average traffic (`average_rps`). If a slice turns out too small,
+  requests wait inside the copies, and the [report](../controller/README.md#the-report) counts these minutes.
 - Use a slice that you give to `tgs` for nothing else. `tgs` sees when another program uses a whole GPU, but not when
   one uses a slice.
 

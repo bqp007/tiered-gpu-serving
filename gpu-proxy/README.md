@@ -8,14 +8,22 @@ image with vLLM. `tgs files` writes its settings and its compose file.
 | One model: a dedicated copy or a warm slice | Watches the server, and starts it again when it ends or freezes |
 | Several models, its members: a sleep group | The same. The members in use are awake; the others sleep, with their weights in system RAM, and wake for their next request |
 
-**Its promise for a sleep group: a request reaches an awake member within the wait limit, or gets an error that says
-what to do.** The limit is `accepted_wait_s` in the deployment's record, 10 s when left out.
+In both cases it checks the key of each request, and passes it on only to the model that the key belongs to.
+
+**Its promise: a request does not wait longer than its team accepts, or gets an error that says what to do.** The limit
+is `accepted_wait_s` in the deployment's record, 10 s when left out:
+
+- In a sleep group, it limits the wait for a turn on the GPU. A wake alone takes about a second.
+- In a copy with a GPU of its own, it limits the queue inside vLLM. When requests have waited there without a break for
+  the whole limit, and a new one would wait longer than it, the new one gets HTTP 429 at once. A short burst is never
+  refused.
 
 ## Set up two sleep groups
 
 Two groups on two machines hold each other's second copies: when one is lost, the other one answers.
 
-1. Give each group a GPU in `company.yaml` (`sleep_groups`). In the record of each member, set `tier: sleep_group`,
+1. Give each group a GPU in `company.yaml` (`sleep_groups`). A member's team sets `may_share: true` in its record: without
+   it, `tgs` refuses the record. Also set `tier: sleep_group`,
    `sleep_groups: [<main copy>, <second copy>]` and `awake_memory_gb`, the GPU memory for its weights and its KV cache.
    `tgs check` names a field that is missing.
 2. [Prepare both GPU machines](../docs/install.md#prepare-a-gpu-machine), and copy the folders that `tgs files` wrote.
@@ -30,16 +38,17 @@ Two groups on two machines hold each other's second copies: when one is lost, th
 3. Copy the folders of the two [routers](../router/README.md).
 
 `tgs` refuses a group that does not fit. For each member, it sets aside 2 GB of GPU memory, which a vLLM server keeps
-while it sleeps, and 10 GB of system RAM on top of the weights. Both are settings (`placement.sleeping_memory_gb`,
-`placement.server_ram_gb`). The seven measured models kept 0.8 to 4.0 GB, 1.8 GB on average. Raise the first value to 4
-when most members have a hybrid architecture, as Qwen3.5 and Qwen3.6 do.
+while it sleeps, and 10 GB of system RAM on top of the weights. The RAM is for the processes of its vLLM server: vLLM
+serves one model per server, so each member has its own. Both are settings (`placement.sleeping_memory_gb`,
+`placement.server_ram_gb`). The seven measured models kept 0.8 to 4.0 GB of GPU memory, 1.8 GB on average. Raise the first
+value to 4 when most members have a hybrid architecture, as Qwen3.5 and Qwen3.6 do.
 
 | What | How |
 | --- | --- |
 | Names that clients send as `model` today | They keep working: the names in the record's `--served-model-name`, or else the model's own name |
-| Clients that must show a key | Add vLLM's `--api-key` to `serving_flags` |
+| Keys of the clients | [Made by `tgs files`](../router/README.md#keys). `tgs-gpu` reads their hashes again within 2 seconds after a change, without a restart |
 | Firewall | Docker opens published ports past the machine's own rules. Limit them to the routers, Prometheus and the control machine in Docker's `DOCKER-USER` chain |
-| Secrets | `keys.json`, the settings of a sleep group and its routes hold keys. All files that `tgs files` writes are readable by their owner only |
+| Secrets | Only `keys.json` on the control machine holds the keys. The GPU machines get their hashes. All files that `tgs files` writes are readable by their owner only |
 
 ## Change a sleep group
 
@@ -50,15 +59,15 @@ other member is restarted, and all keys stay.
 | --- | --- |
 | A deployment joins | Copy the folder of one machine and wait for `asleep after` in its log. Then the other machine, then the routers. Last, change the client's address |
 | A deployment leaves for another tier | [Change its tier](../controller/README.md#change-the-tier-of-a-deployment). The group keeps its sleeping copy as a backup, until you remove `sleep_groups` from the record |
-| Other flags or another model | Copy the folder of one machine after the other. Requests in progress get 30 s to end, then the new server loads. The second copy answers meanwhile |
-| Another image or port | The same, and `docker compose up -d` on one machine after the other |
+| Other flags or another model | Copy the folder of one machine after the other. Answers in progress have the [restart limit](#the-restart-limit) to end, then the new server loads. The second copy answers meanwhile |
+| Another image or port | The same, and `docker compose up -d` on one machine after the other. All members restart |
 | The whole group goes away | Move its members first. Then `docker compose down` on its machine, and delete it from `company.yaml` |
 
 ## How a request reaches its member
 
 ![The router passes a request for B to the group. The group puts A to sleep, wakes B, and passes the request on. When the group answers 503, or cannot be reached, the router asks the second copy.](../docs/sleep-group.svg)
 
-1. The key that the router adds says which member the request is for.
+1. The key of the client says which member the request is for.
 2. If the member is awake, the request passes at once.
 3. If not, the request takes a turn. The oldest turn gets the next room. Idle members go to sleep first, the one unused
    for longest before the others.
@@ -79,6 +88,22 @@ When the group cannot answer in time, it tells the router whether to ask the oth
 An answer that has begun cannot move to another copy: it ends when its server fails. Each copy counts the wait limit
 from the moment it gets the request. So a request that waits at one copy and is then passed on can wait longer than one
 limit.
+
+## The restart limit
+
+When a server must stop in its place, for other flags, another model or another image, its answers in progress have
+`restart_limit_s` to end. After that they are cut. Each team sets its own limit, 1 minute when left out. The operators set
+the maximum, `max_restart_limit_s` in `company.yaml`, 5 minutes when left out.
+
+| | What speaks for it | What it costs |
+| --- | --- | --- |
+| A longer limit | Long answers complete | The new version comes later. Until then only the second copy answers, or nobody if there is none. When the whole container restarts, the other members are away for as long |
+| A shorter limit | The restart is over sooner | An answer that needs more time is cut, and its user sees an error |
+
+A good value is a little above the time of the longest answer that is normal for the deployment.
+
+The limit does not count when `tgs apply` or the scaler takes away a copy with a GPU of its own: that copy first leaves
+the route, and then completes all its answers.
 
 ## When a server fails
 
