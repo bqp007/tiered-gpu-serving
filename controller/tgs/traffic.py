@@ -8,6 +8,8 @@ from dataclasses import dataclass
 
 from .settings import Capacity
 
+MINUTES_A_DAY = 24 * 60
+
 
 @dataclass(frozen=True)
 class Traffic:

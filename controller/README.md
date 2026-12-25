@@ -68,7 +68,8 @@ it.
 A scaler in `mode: act` does step 2 by itself within a minute, and does not ask.
 
 The old copies serve until the new one is in the route, and clients keep the same address. A new model or new flags work
-the same way, after `tgs files` and a copy of the changed folders.
+the same way, after `tgs files` and a copy of the changed folders. A new `image`, `model_cache` or
+`start_timeout_minutes` in `company.yaml` is part of every compose file, so it replaces the copies of all deployments.
 
 | What happens | What is true then |
 | --- | --- |
@@ -109,7 +110,7 @@ lends copies, and who gets a free GPU first.
 ### See what it would have done
 
 ```sh
-tgs scaler replay --days 7
+tgs scaler replay    # the last 14 days; --days changes it
 ```
 
 The replay runs your own past traffic through the rules. It prints, per deployment, the copies held today (`placed_on`
@@ -135,7 +136,7 @@ acting, and all copies keep serving. Run one scaler only.
 | --- | --- |
 | A copy's container ends | Replaces it in the next minute. Traefik stops sending to it within seconds |
 | A copy stops answering | The same, after three minutes |
-| A machine is down | After three minutes, takes its copies out of the route and starts the lost floors on the other machines, highest priority first. A copy that Traefik still reaches stays in the route |
+| A machine is down | Logs why it does not answer. After three minutes, takes its copies out of the route and starts the lost floors on the other machines, highest priority first. A copy that Traefik still reaches stays in the route |
 | A copy does not start on a GPU | Tries another GPU, and takes that one last for an hour. The log has the last lines of the copy |
 | No free GPU | Logs `no room` each minute with the deployment and the missing copies |
 | Prometheus is down, or has a gap | Removes no copy for low traffic and takes back no lent GPU, keeps the floors, still replaces failed copies |
@@ -143,11 +144,14 @@ acting, and all copies keep serving. Run one scaler only.
 | No GPU machine or no Traefik answers, or a settings file is wrong | Does nothing, and logs why |
 | The scaler restarts | Goes on from what runs, and computes the floors again. Until Prometheus answers, a floor is one copy, or two when no outage is accepted |
 
-## The weekly report
+## The report
 
 ```sh
-tgs report    # writes out/report/report.md
+tgs report             # writes out/report/report.md, from the last 14 days (placement.history_days)
+tgs report --days 1    # from the last day: shows a change early, but a weekend looks idle
 ```
+
+Run it as often as you want to act on it. Once a day, for example with cron, is a good start.
 
 The report shows the utilization of each GPU, the suggested tier of each deployment with the reason, and the GPU memory
 that the move would free. A deployment whose record lacks a field is listed with the missing field. For each sleep

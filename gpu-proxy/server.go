@@ -23,7 +23,6 @@ import (
 )
 
 const (
-	startLimit = 15 * time.Minute
 	firstLimit = time.Minute // for the warm-up request and for the first sleep
 
 	// A server whose requests make no progress gets a test request, then counts as frozen, and at last is killed.
@@ -168,8 +167,8 @@ func (s *server) ended() bool {
 }
 
 // comeUp waits until vLLM answers, and sends the warm-up request: the first request is slow, so no user meets it.
-func (s *server) comeUp() error {
-	for deadline := time.Now().Add(startLimit); ; time.Sleep(200 * time.Millisecond) {
+func (s *server) comeUp(limit time.Duration) error {
+	for deadline := time.Now().Add(limit); ; time.Sleep(200 * time.Millisecond) {
 		if _, err := s.call("GET", "/health", nil, 5*time.Second); err == nil {
 			break
 		}

@@ -35,7 +35,7 @@ class Suggestion:
 def suggest_tier(deployment: Deployment, traffic: Traffic, gpu: GpuType, rule: Placement, load: float) -> Suggestion:
     """The sleep test, then the slice test, else GPUs of its own."""
     sleep = _sleep_test(deployment, traffic, rule, load)
-    slices, smallest = _slice_test(deployment, gpu)
+    slices, smallest = _slice_test(deployment, gpu, rule)
     tier: Tier | None = None
     if all(a.passed for a in sleep):
         tier = "sleep_group"
@@ -79,12 +79,12 @@ def _wake_answer(d: Deployment, rule: Placement) -> Answer:
     return Answer(question, d.accepted_wait_s >= wake, f"about {wake:.1f} s, accepts {d.accepted_wait_s:g} s")
 
 
-def _slice_test(d: Deployment, gpu: GpuType) -> tuple[list[Answer], Slice | None]:
+def _slice_test(d: Deployment, gpu: GpuType, rule: Placement) -> tuple[list[Answer], Slice | None]:
     one_gpu = _one_gpu(d)
-    question = "Weights fill at most half a slice"
+    question = f"Weights fill at most {rule.slice_weights_share:.0%} of a slice"
     if d.weights_gb is None:
         return [one_gpu, Answer(question, None, "weights_gb")], None
-    fitting = [s for s in gpu.slices if d.weights_gb <= s.memory_gb / 2]
+    fitting = [s for s in gpu.slices if d.weights_gb <= s.memory_gb * rule.slice_weights_share]
     smallest = min(fitting, key=lambda s: s.memory_gb, default=None)
     detail = f"{d.weights_gb:g} GB" + (f" → {smallest.profile}" if smallest else ", no slice is large enough")
     return [one_gpu, Answer(question, smallest is not None, detail)], smallest

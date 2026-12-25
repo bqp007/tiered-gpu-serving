@@ -39,9 +39,10 @@ def program(tmp_path_factory) -> Path:
 class Group:
     """One running group. Its members answer to their name."""
 
-    def __init__(self, program: Path, folder: Path, company, record, wait_s: float = 5, **env: str):
+    def __init__(self, program: Path, folder: Path, company, record, wait_s: float = 5, start_s=60, **env: str):
         self.folder, self.company, self.record, self.wait_s = folder, company, record, wait_s
-        self.company = replace(company, sleep_groups={"live": SleepGroup("gpu-c", 3, 96)})
+        scaler = replace(company.scaler, start_timeout_minutes=start_s / 60)
+        self.company = replace(company, sleep_groups={"live": SleepGroup("gpu-c", 3, 96)}, scaler=scaler)
         self.write(MEMBERS)
         self.run(program, **env)
 
@@ -366,6 +367,12 @@ def test_members_load_side_by_side_as_far_as_they_fit(start):
     group.wait(lambda: group.names(A).count("started") == 2)
     status, took = group.timed(B)
     assert status == 503 and took < 0.3 and not group.ready(B)
+
+
+def test_a_server_that_does_not_come_up_in_time_is_started_again(start):
+    group = start(start_s=2, FAKE_START_S="60")
+    group.wait(lambda: "vLLM did not start" in (group.folder / "log").read_text())
+    group.wait(lambda: (group.folder / "log").read_text().count("vLLM did not start") > len(MEMBERS))
 
 
 def test_a_copy_with_the_gpu_to_itself_never_sleeps_and_needs_no_key(start, program, tmp_path):

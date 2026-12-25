@@ -3,11 +3,21 @@
 A warm slice is a fixed part of one GPU, made with NVIDIA MIG, with its own memory and compute. Use it for a deployment
 that must always answer at once but fills only a part of a GPU.
 
-Changing a GPU's MIG layout stops everything that runs on it. Move its copies away first.
+Cut a GPU, or change its slices, only while no program uses it. So first move the models that run there to other GPUs.
+They keep serving:
+
+1. In `company.yaml`, take the GPU out of `dedicated_gpus`. Run `tgs files`, and copy the changed folders.
+2. Run [`tgs apply`](../controller/README.md#change-the-tier-of-a-deployment) for each deployment on it. A new copy
+   starts on another GPU, then the old one stops. Without a free GPU, nothing changes.
+
+You do this once per GPU. A deployment that moves to a slice that exists stops nothing.
 
 ## Cut a GPU
 
-1. Install [mig-parted](https://github.com/NVIDIA/mig-parted).
+1. Install [mig-parted](https://github.com/NVIDIA/mig-parted). On an A100, also stop monitoring programs that use the
+   GPU, such as the DCGM exporter: the GPU must reset, and
+   [NVIDIA's guide](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/latest/getting-started-with-mig.html) says
+   that they prevent it.
 2. Copy [mig-layout.example.yaml](../settings/mig-layout.example.yaml), list the GPUs and slices, then apply it:
 
    ```sh

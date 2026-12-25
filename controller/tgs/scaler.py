@@ -28,7 +28,7 @@ from .settings import (
 from .traffic import Traffic
 
 ROUND_S = 60
-FLOORS_EVERY = timedelta(weeks=1)
+FLOORS_EVERY = timedelta(days=1)
 ReadTraffic = Callable[[Company, Iterable[str], datetime, datetime], dict[str, Traffic]]
 
 
@@ -54,6 +54,8 @@ class Scaler:
         except (SettingsError, NotSure) as error:
             return self._new({"no action": str(error)})
         entry: dict = {"mode": company.scaler.mode}
+        if fleet.errors:
+            entry["no answer"] = fleet.errors
         try:
             self._measure_floors(company, scaled(records), now)
         except PrometheusError as error:  # the floors measured before stay

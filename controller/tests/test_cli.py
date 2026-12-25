@@ -24,9 +24,13 @@ def test_each_command_works_on_the_example_settings(tgs, tmp_path, capsys):
     assert tgs("files") == 0
     assert (tmp_path / "out/machines/gpu-c.internal/sleep-groups/small-1/tgs-gpu.json").exists()
     assert tgs("report") == 0 and (tmp_path / "out/report/report.md").exists()
+    assert "14.0 of 14 days" in (tmp_path / "out/report/report.md").read_text()
+    assert tgs("report", "--days", "1") == 0
+    assert "1.0 of 1 days" in (tmp_path / "out/report/report.md").read_text()
     capsys.readouterr()
     assert tgs("scaler", "replay", "--days", "1") == 0
-    assert "chat-large" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "Replay of 1.0 days" in output and "chat-large" in output
 
 
 def test_an_error_in_the_settings_is_one_line(tgs, tmp_path, capsys):

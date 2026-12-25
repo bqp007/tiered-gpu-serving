@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from . import check, replay, report, scaler
@@ -11,7 +12,7 @@ from .apply import NotApplied, apply
 from .files import FOLDER, write_files
 from .observer import Observer
 from .prometheus import PrometheusError
-from .settings import SettingsError, load_company, load_deployments, scaled
+from .settings import Company, SettingsError, load_company, load_deployments, scaled
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -22,8 +23,8 @@ def main(argv: list[str] | None = None) -> int:
     checks = commands.add_parser("check", help="read the settings files and stop at the first error")
     checks.add_argument("--connections", action="store_true", help="also ask Prometheus, every machine and Traefik")
 
-    weekly = commands.add_parser("report", help="write the weekly report")
-    weekly.add_argument("--out", type=Path, default=Path("out/report"))
+    reports = commands.add_parser("report", help="write the report")
+    reports.add_argument("--out", type=Path, default=Path("out/report"))
 
     files = commands.add_parser("files", help="write the files of every machine, one folder per machine")
     files.add_argument("--out", type=Path, default=Path("out/machines"))
@@ -34,7 +35,9 @@ def main(argv: list[str] | None = None) -> int:
 
     scaling = commands.add_parser("scaler", help="run the scaler, or replay past traffic through it")
     scaling.add_argument("action", choices=["run", "replay"])
-    scaling.add_argument("--days", type=int, default=7, help="replay: days of history")
+
+    for command in (reports, scaling):  # the scaler that runs follows the settings only
+        command.add_argument("--days", type=int, help="of past traffic, in place of placement.history_days")
 
     args = parser.parse_args(argv)
     try:
@@ -59,7 +62,7 @@ def _run(args: argparse.Namespace) -> int:
             problems += problem is not None
         return 1 if problems else 0
     if args.command == "report":
-        print(report.write_report(company, deployments, args.out))
+        print(report.write_report(_looking_back(company, args.days), deployments, args.out))
         return 0
     if args.command == "files":
         for path in write_files(company, deployments, args.out):
@@ -70,8 +73,12 @@ def _run(args: argparse.Namespace) -> int:
         apply(company, deployments, args.deployment, Observer(), lambda text: args.yes or _confirmed(text))
         return 0
     if args.action == "replay":
-        return replay.main(company, scaled(deployments), args.days)
+        return replay.main(_looking_back(company, args.days), scaled(deployments))
     return scaler.main(args.settings)
+
+
+def _looking_back(company: Company, days: int | None) -> Company:
+    return replace(company, placement=replace(company.placement, history_days=days)) if days else company
 
 
 def _confirmed(question: str) -> bool:

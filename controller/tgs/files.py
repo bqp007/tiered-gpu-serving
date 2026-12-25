@@ -14,7 +14,9 @@ from . import routes
 from .settings import Company, Deployment, ManagedDeployment, device_kind, managed, members_of, room_gb
 
 FOLDER = "/etc/tiered-gpu-serving"  # on each machine
-SETTINGS = "/etc/tgs-gpu/tgs-gpu.json"  # where tgs-gpu reads its settings, in its container
+# In the container, tgs-gpu reads its settings here and listens on this port: the defaults in gpu-proxy/main.go.
+SETTINGS = Path("/etc/tgs-gpu/tgs-gpu.json")
+PORT = 8080
 
 
 def write_files(company: Company, deployments: dict[str, Deployment], out: Path) -> list[Path]:
@@ -90,10 +92,10 @@ def version(compose_file: str) -> str:
 
 def copy_compose_file(company: Company, d: ManagedDeployment) -> str:
     """For each copy with devices of its own. tgs-machine sets the TGS_ variables."""
-    settings = {"members": [_member(d, vllm_command(d)) | {"alone": True}]}
+    settings = {"members": [_member(company, d, vllm_command(d)) | {"alone": True}]}
     service = _container(company, "${TGS_DEVICES}", "${TGS_PORT}") | {
         "labels": {f"tgs.{name}": f"${{TGS_{name.upper()}}}" for name in ("deployment", "version", "devices", "port")},
-        "configs": [{"source": "settings", "target": SETTINGS}],
+        "configs": [{"source": "settings", "target": str(SETTINGS)}],
     }
     # The settings are in this file, so that a change of the flags changes its version.
     content = json.dumps(settings).replace("$", "$$")
@@ -103,7 +105,7 @@ def copy_compose_file(company: Company, d: ManagedDeployment) -> str:
 def _group_compose(company: Company, name: str) -> dict:
     gpu = str(company.sleep_groups[name].gpu)
     service = _container(company, gpu, str(company.port(gpu)))
-    service["volumes"].append(f"{FOLDER}/sleep-groups/{name}:/etc/tgs-gpu:ro")  # a changed file reaches the container
+    service["volumes"].append(f"{FOLDER}/sleep-groups/{name}:{SETTINGS.parent}:ro")  # so that a changed file arrives
     return {"name": f"tgs-{name}", "services": {"tgs-gpu": service}}
 
 
@@ -113,28 +115,29 @@ def _container(company: Company, devices: str, port: str) -> dict:
         "init": True,  # reaps vLLM's engine processes
         "restart": "unless-stopped",
         "stop_grace_period": "40s",  # requests in progress have 30 s to end
-        "shm_size": "8gb",
+        "shm_size": "8gb",  # through it, vLLM's processes exchange data; Docker gives 64 MB
         "runtime": "nvidia",
         "environment": {"NVIDIA_VISIBLE_DEVICES": devices},
         "env_file": [{"path": f"{FOLDER}/.env", "required": False}],  # HF_TOKEN, for private or licensed models
-        "ports": [f"{port}:8080"],
+        "ports": [f"{port}:{PORT}"],
         "volumes": [f"{company.model_cache}:/root/.cache/huggingface"],
     }
 
 
 def _group_settings(company: Company, name: str, deployments: dict[str, Deployment], keys: dict[str, str]) -> dict:
     members = [
-        _member(d, vllm_command(d) + _sleep_flags(d, company.gpu_memory_gb(name)))
+        _member(company, d, vllm_command(d) + _sleep_flags(d, company.gpu_memory_gb(name)))
         | {"key": keys[d.name], "memory_mb": round(d.awake_memory_gb * 1000), "wait_s": d.accepted_wait_s}
         for d in members_of(name, deployments)
     ]
     return {"room_mb": round(room_gb(company, name, deployments) * 1000), "members": members}
 
 
-def _member(d: Deployment, command: list[str]) -> dict:
+def _member(company: Company, d: Deployment, command: list[str]) -> dict:
     """What gpu-proxy/main.go reads as MemberConfig."""
     warm_up = {"path": d.warm_up.path, "body": d.warm_up.body | {"model": d.name}}
-    return {"name": d.name, "command": command, "warm_up": warm_up}
+    start_s = company.scaler.start_timeout_minutes * 60
+    return {"name": d.name, "command": command, "warm_up": warm_up, "start_s": start_s}
 
 
 def vllm_command(d: Deployment) -> list[str]:

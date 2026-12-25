@@ -12,7 +12,7 @@ from .copies import Need, measured_floor, need_of
 from .decide import Plan, decide
 from .fleet import Action, Copy, Fleet, Route, SetRoute, Start, free_devices
 from .settings import Company, ScaledDeployment
-from .traffic import Traffic
+from .traffic import MINUTES_A_DAY, Traffic
 
 
 @dataclass
@@ -87,8 +87,9 @@ def replay(company: Company, deployments: dict[str, ScaledDeployment], past: dic
 
     fleet = SimulatedFleet(company, deployments)
     longest_start = max(deployments[name].copy_start_s / 60 for name in past)
-    for _ in range(math.ceil(longest_start) + sum(result.floor for result in results.values()) + 2):
-        fleet.step(needs())  # start the floors before the clock runs
+    # Before the clock runs, the floors start: one action in each minute at least, then the last copy and its route.
+    for _ in range(sum(result.floor for result in results.values()) + math.ceil(longest_start) + 2):
+        fleet.step(needs())
     for minute in range(max(map(len, demands.values()))):
         plan = fleet.step(needs(minute))
         started = Counter(action.deployment for action in plan.actions if isinstance(action, Start))
@@ -103,9 +104,9 @@ def replay(company: Company, deployments: dict[str, ScaledDeployment], past: dic
     return results
 
 
-def main(company: Company, deployments: dict[str, ScaledDeployment], days: int) -> int:
+def main(company: Company, deployments: dict[str, ScaledDeployment]) -> int:
     end = datetime.now(UTC).replace(second=0, microsecond=0)
-    past = prometheus.traffic(company, deployments, end - timedelta(days=days), end)
+    past = prometheus.traffic(company, deployments, end - timedelta(company.placement.history_days), end)
     if not past:
         print("The scaler has nothing to do: no record has `copies: auto`.")
         return 1
@@ -122,7 +123,7 @@ def render(
     minutes = max(len(traffic.rps) for traffic in past.values())
     columns = "{:<28}{:>9}{:>7}{:>9}{:>9}{:>8}{:>15}{:>9}"
     lines = [
-        f"Replay of {minutes / 1440:.1f} days. Copies, then minutes:",
+        f"Replay of {minutes / MINUTES_A_DAY:.1f} days. Copies, then minutes:",
         columns.format("deployment", "today", "floor", "average", "highest", "starts", "over capacity", "no room"),
     ]
     saved: Counter[str] = Counter()

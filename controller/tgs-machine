@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 FOLDER = Path("/etc/tiered-gpu-serving")  # `tgs files` writes what belongs here
-BUSY_MIB = 1024
+BUSY_MIB = 1024  # a GPU with more in use is somebody else's; the driver alone needs less
 LABELS = ("tgs.deployment", "tgs.version", "tgs.devices", "tgs.port")
 
 

@@ -25,7 +25,7 @@ Every part is optional, and a deployment takes part only when its team agrees. A
 
 | Part | What it does | To leave it |
 | --- | --- | --- |
-| [Weekly report](controller/README.md#the-weekly-report) | Measures traffic and suggests a tier per deployment. It changes nothing | Stop running it |
+| [Report](controller/README.md#the-report) | Measures traffic and suggests a tier per deployment. It changes nothing | Stop running it |
 | [Sleep groups](gpu-proxy/README.md) and [warm slices](docs/warm-slices.md) | As above | Change the tier in the record, then `tgs apply` |
 | [Scaler](controller/README.md#the-scaler) | Each minute, follows the traffic with the number of copies, never above the forecast peak. Lends a free GPU to a sleep-group deployment that is too busy to share | Set `mode: pause`, or `copies` to a number |
 
@@ -99,7 +99,7 @@ billion, on an A100 with no other work. A cold start of these models took 77 to 
 
 ## Set it up
 
-![Four steps: look with the weekly report, two sleep groups, warm slices, the scaler. Each needs only configuration, can be the last one, and can be undone.](docs/steps.svg)
+![Four steps: look with the report, two sleep groups, warm slices, the scaler. Each needs only configuration, can be the last one, and can be undone.](docs/steps.svg)
 
 You need Python 3.11, Docker compose, and Prometheus with vLLM's metrics. The report also needs the NVIDIA DCGM
 exporter.

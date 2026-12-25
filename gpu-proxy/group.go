@@ -158,7 +158,7 @@ func (g *Group) Ready(name string) bool {
 func (g *Group) Enter(ctx context.Context, m *Member, ifFree bool) (*turn, error) {
 	t := &turn{member: m, came: time.Now(), result: make(chan error, 1), ifFree: ifFree}
 	g.mu.Lock()
-	limit := time.Duration(m.WaitS * float64(time.Second))
+	limit := seconds(m.WaitS)
 	g.queue = append(g.queue, t)
 	g.plan()
 	g.mu.Unlock()
@@ -389,11 +389,12 @@ func (g *Group) load(m *Member) {
 		return
 	}
 	m.server = s
+	limit := seconds(m.StartS)
 	if m.Alone {
-		g.change(m, loading, awake, (*server).comeUp)
+		g.change(m, loading, awake, func(s *server) error { return s.comeUp(limit) })
 	} else {
 		g.change(m, loading, asleep, func(s *server) error {
-			if err := s.comeUp(); err != nil {
+			if err := s.comeUp(limit); err != nil {
 				return err
 			}
 			return s.setSleeping(true, firstLimit) // the first sleep is slow, so no user meets it

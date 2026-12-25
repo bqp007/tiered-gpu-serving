@@ -59,6 +59,13 @@ def test_placement_rule(company, deployments, history, changes, tier):
     assert suggest_tier(record, history, gpu, company.placement, LOAD).tier == tier
 
 
+def test_the_share_of_a_slice_for_the_weights_is_a_setting(company, deployments):
+    record, rule = replace(deployments["search-rerank"], weights_gb=24.0), company.placement
+    gpu = company.gpu_types[record.gpu_type]  # its largest slice has 40 GB
+    assert suggest_tier(record, BUSY, gpu, rule, LOAD).tier == "dedicated"
+    assert suggest_tier(record, BUSY, gpu, replace(rule, slice_weights_share=0.6), LOAD).tier == "warm_slice"
+
+
 def test_a_missing_input_that_cannot_change_the_tier_is_not_asked_for(company, deployments):
     record = replace(deployments["search-rerank"], needs_isolation=True, capacity=None)
     suggestion = suggest_tier(record, QUIET, company.gpu_types[record.gpu_type], company.placement, LOAD)

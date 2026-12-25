@@ -1,5 +1,5 @@
 # One record per deployment (one team's one model). Copy to deployments.yaml. All values here are examples.
-# Leave out a field you do not know: the weekly report lists what is missing.
+# Leave out a field you do not know: the report lists what is missing.
 # To move a deployment to another tier, change `tier` and run `tgs apply <name>`.
 
 deployments:

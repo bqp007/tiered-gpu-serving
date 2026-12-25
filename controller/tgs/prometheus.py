@@ -18,7 +18,7 @@ from .traffic import Traffic
 
 MINUTE = timedelta(minutes=1)
 TIMEOUT_S = 30
-_MAX_POINTS = 10_000  # Prometheus refuses more than 11,000 points per series in one answer
+MAX_POINTS = 10_000  # Prometheus refuses more than 11,000 points per series in one answer
 
 
 class PrometheusError(RuntimeError):
@@ -37,8 +37,8 @@ class Client:
         """One value per minute from start to end, per value of `label`; nan where there is no data."""
         minutes = int((end - start) / MINUTE) + 1
         series: dict[str, list[float]] = {}
-        for first in range(0, minutes, _MAX_POINTS):
-            count = min(_MAX_POINTS, minutes - first)
+        for first in range(0, minutes, MAX_POINTS):
+            count = min(MAX_POINTS, minutes - first)
             chunk_start = start + first * MINUTE
             params = {
                 "query": expr,

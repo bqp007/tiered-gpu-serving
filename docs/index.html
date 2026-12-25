@@ -244,7 +244,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <text x="250" y="485" text-anchor="middle">traffic, latency, GPU</text>
 <line class="ln" x1="250" y1="496" x2="250" y2="538" marker-end="url(#m1)"/>
 <rect class="bx" x="165" y="540" width="170" height="70"/>
-<text class="b" x="250" y="566" text-anchor="middle">Weekly report</text>
+<text class="b" x="250" y="566" text-anchor="middle">Report</text>
 <text x="250" y="588" text-anchor="middle">suggests tiers</text>
 <rect class="bx" x="560" y="10" width="230" height="56"/>
 <text class="b" x="675" y="34" text-anchor="middle">Scaler</text>
@@ -338,7 +338,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <ul>
 <li>A move away from Docker compose.</li>
 <li>Changes to a team's model or API.</li>
-<li>More work than the GPUs can do. Sharing uses idle time. When all models are busy all the time, each one needs its own GPU, and the weekly report says so.</li>
+<li>More work than the GPUs can do. Sharing uses idle time. When all models are busy all the time, each one needs its own GPU, and the report says so.</li>
 </ul>
 </div></section>
 
@@ -448,7 +448,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <rect class="f1" x="557" y="320" width="180" height="60"/><text class="on1 b" x="647" y="356" text-anchor="middle">Tier 1 · Dedicated</text>
 </svg>
 </div>
-<figcaption><strong>Figure 3.</strong> Placement rule. The weekly report applies it to every deployment and suggests a tier. The team accepts the move or keeps its setup. The tier that holds the least GPU memory is tried first.</figcaption></figure>
+<figcaption><strong>Figure 3.</strong> Placement rule. The report applies it to every deployment and suggests a tier. The team accepts the move or keeps its setup. The tier that holds the least GPU memory is tried first.</figcaption></figure>
 
 <h3 id="d-sleep">6.2 Sleep groups</h3>
 <ul>
@@ -559,7 +559,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <div class="scroll"><table class="stack">
 <caption>Table 7. Risks of this design, and what limits each one.</caption>
 <thead><tr><th>Risk</th><th>Response</th></tr></thead><tbody>
-<tr><td>More members are busy than the GPUs can serve, more likely while a machine is lost</td><td>They take turns, and the last ones get 429 at the wait limit. The weekly report counts these minutes for each group</td></tr>
+<tr><td>More members are busy than the GPUs can serve, more likely while a machine is lost</td><td>They take turns, and the last ones get 429 at the wait limit. The report counts these minutes for each group</td></tr>
 <tr><td>A deployment may never refuse a request</td><td>No sharing design can promise that. It takes copies on its own GPUs on two machines</td></tr>
 <tr><td>A client gives up during a pause</td><td>Its time limit between two tokens must be longer than a pause: up to 3.2&nbsp;s in our test with four small models, more with larger ones</td></tr>
 <tr><td>One request crashes its server, and then the second copy</td><td>Size limits at the router and in vLLM, and an alert when two copies end within a minute</td></tr>
@@ -577,7 +577,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <div class="scroll"><table class="stack">
 <caption>Table 8. Stopping after any part leaves a working setup.</caption>
 <thead><tr><th>Part</th><th>Adds</th><th>A deployment joins when</th><th>Done when</th></tr></thead><tbody>
-<tr><td>1&nbsp;·&nbsp;Weekly&nbsp;report</td><td>One record per deployment, and a suggested tier for each. No change to serving</td><td>No joining: it only reads metrics</td><td>The first report is out, and the utilization today is known</td></tr>
+<tr><td>1&nbsp;·&nbsp;Report</td><td>One record per deployment, and a suggested tier for each. No change to serving</td><td>No joining: it only reads metrics</td><td>The first report is out, and the utilization today is known</td></tr>
 <tr><td>2 · Sleep groups</td><td>Two test groups on two machines, then the real groups in pairs. Traefik in front of the deployments that join</td><td>Its team accepts tier 3, or asks for a sleeping second copy</td><td>Two weeks within latency target and accepted wait, and a failure drill passed</td></tr>
 <tr><td>3 · Warm slices</td><td>A fixed MIG layout, on GPUs that are free</td><td>Its team accepts tier 2, and one copy passes a load test on its slice</td><td>Joined deployments within their latency target, freed GPUs listed</td></tr>
 <tr><td>4 · Scaler</td><td>Two weeks in dry run, then acting</td><td>Its record has <code>copies</code></td><td>Each action in the dry run follows the rules, and a failure drill passed</td></tr>
@@ -736,7 +736,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
     forecast_peak_rps: 8
     copy_start_s: 120</code></pre>
 <div class="scroll"><table class="stack">
-<caption>Table 8. Fields of a record. Always required: <code>name</code>, <code>team</code>, <code>model</code>, <code>engine</code> and <code>gpu_type</code>. A record with only these is measured by the weekly report, which lists the other fields that are missing.</caption>
+<caption>Table 8. Fields of a record. Always required: <code>name</code>, <code>team</code>, <code>model</code>, <code>engine</code> and <code>gpu_type</code>. A record with only these is measured by the report, which lists the other fields that are missing.</caption>
 <thead><tr><th>Field</th><th>From</th><th>Meaning</th></tr></thead><tbody>
 <tr><td><code>name</code>, <code>team</code>, <code>model</code></td><td>Team</td><td>The name is also the host name</td></tr>
 <tr><td><code>engine</code></td><td>Team</td><td><code>vllm</code> or <code>other</code>. Only the report covers <code>other</code></td></tr>
@@ -796,8 +796,8 @@ scaler: {mode: dry_run}</code></pre>
 <tr><td><code>gpu_types</code></td><td>Any name, with <code>memory_gb</code>. For a card with MIG also its <code>slices</code></td></tr>
 <tr><td><code>machines</code></td><td><code>address</code>, <code>gpu_type</code>, <code>gpus</code>. Then the GPUs that <code>tgs</code> may use: <code>dedicated_gpus</code> and <code>warm_slices</code>. It never touches the others</td></tr>
 <tr><td><code>sleep_groups</code></td><td>For each group its <code>machine</code>, its <code>gpu</code>, and <code>ram_gb</code>: system RAM set aside for the members</td></tr>
-<tr><td><code>placement</code></td><td><code>history_days</code> (14)<br><code>idle_after_minutes</code> (10)<br><code>idle_share</code> (0.5)<br><code>sleeping_memory_gb</code> (2)<br><code>server_ram_gb</code> (10)<br><code>copy_gb_per_s</code> (20)</td></tr>
-<tr><td><code>scaler</code></td><td><code>mode</code>: <code>pause</code>, <code>dry_run</code> or <code>act</code><br><code>headroom_scope</code>: <code>no-outage</code> or <code>all</code><br><code>add_at_load</code> (0.7)<br><code>remove_below_load</code> (0.3)<br><code>remove_after_minutes</code> (30)<br><code>actions_per_minute</code> (4)<br><code>start_timeout_minutes</code> (15)<br><code>failed_after_minutes</code> (3)<br><code>ssh_user</code> (<code>tgs</code>)</td></tr>
+<tr><td><code>placement</code></td><td><code>history_days</code> (14): for the report and the floors<br><code>idle_after_minutes</code> (10)<br><code>idle_share</code> (0.5)<br><code>slice_weights_share</code> (0.5)<br><code>sleeping_memory_gb</code> (2)<br><code>server_ram_gb</code> (10)<br><code>copy_gb_per_s</code> (20)</td></tr>
+<tr><td><code>scaler</code></td><td><code>mode</code>: <code>pause</code>, <code>dry_run</code> or <code>act</code><br><code>headroom_scope</code>: <code>no-outage</code> or <code>all</code><br><code>add_at_load</code> (0.7)<br><code>remove_below_load</code> (0.3)<br><code>remove_after_minutes</code> (30)<br><code>actions_per_minute</code> (4)<br><code>start_timeout_minutes</code> (15), also for sleeping models<br><code>failed_after_minutes</code> (3)<br><code>ssh_user</code> (<code>tgs</code>)</td></tr>
 <tr><td><code>image</code></td><td>Image of the GPU containers (<code>tgs-gpu:v1</code>)</td></tr>
 <tr><td><code>model_cache</code></td><td>Folder with the weights on each GPU machine (<code>/srv/hf-cache</code>)</td></tr>
 <tr><td><code>first_port</code></td><td>Port of GPU 0 (9000)</td></tr>
@@ -814,8 +814,8 @@ scaler: {mode: dry_run}</code></pre>
 <tr><td><code>tgs check --connections</code></td><td>Also tries Prometheus, every machine that <code>tgs</code> uses, both routers, and the sleep groups as the routers see them. Compares the files and copies that are there with the records, except the files of the sleep groups</td></tr>
 <tr><td><code>tgs files</code></td><td>Writes one folder for each machine. Keys that exist stay</td></tr>
 <tr><td><code>tgs apply &lt;deployment&gt;</code></td><td>Makes what runs match the record: another tier, other flags, another model. It shows the change and asks first</td></tr>
-<tr><td><code>tgs report</code></td><td>Writes the weekly report. It only reads Prometheus</td></tr>
-<tr><td><code>tgs scaler replay --days 7</code></td><td>Runs past traffic through the scaler's rules, and prints the copies held today and with the scaler</td></tr>
+<tr><td><code>tgs report</code></td><td>Writes the report. It only reads Prometheus. Run it as often as you like. It looks at the last <code>history_days</code>, or at fewer or more with <code>--days</code></td></tr>
+<tr><td><code>tgs scaler replay</code></td><td>Runs past traffic through the scaler's rules, and prints the copies held today and with the scaler. It has <code>--days</code> too</td></tr>
 <tr><td><code>tgs scaler run</code></td><td>The scaler itself</td></tr>
 </tbody></table></div>
 <div class="scroll"><table class="stack">
@@ -886,7 +886,7 @@ scaler: {mode: dry_run}</code></pre>
 <tr><td>Load</td><td>Demand ÷ copies, with those that are starting</td></tr>
 <tr><td>Add a copy</td><td>Load above 70%, or fewer copies than the floor. It needs free GPUs of its type, all on one machine</td></tr>
 <tr><td>Remove a copy</td><td>Load under 30% for 30 minutes, and never below the floor. This share is at most half of the one for adding a copy. It leaves the route first, completes its requests, and stops then</td></tr>
-<tr><td>Floor</td><td>The largest of: 1 copy; 2 on two machines when no outage is accepted; lowest hourly RPS ÷ (0.7 × RPS of one copy); fastest rise within one copy start ÷ (0.3 × RPS of one copy). Never above the ceiling. Computed each week, and when the record or this rule changes</td></tr>
+<tr><td>Floor</td><td>The largest of: 1 copy; 2 on two machines when no outage is accepted; lowest hourly RPS ÷ (0.7 × RPS of one copy); fastest rise within one copy start ÷ (0.3 × RPS of one copy). Never above the ceiling. Computed each day from the last <code>history_days</code>, and when the record or this rule changes</td></tr>
 <tr><td>Ceiling</td><td>The copies for the forecast peak: forecast peak RPS ÷ RPS of one copy, rounded up. At least 2 when no outage is accepted</td></tr>
 <tr><td>Lent GPU</td><td>For a member of a sleep group with <code>copies: auto</code>: one, when it had requests in progress in more than half of the last 30 minutes, until the metrics show that this has ended. Last in the order below</td></tr>
 <tr><td>Headroom</td><td>Free GPUs, enough to start the floor copies of any one lost machine again: for deployments that accept no outage, or for all (<code>headroom_scope</code>)</td></tr>
@@ -916,7 +916,7 @@ scaler: {mode: dry_run}</code></pre>
 <tr><td>Refused requests, and requests that second copies answered</td><td>Traefik, by status code and service</td></tr>
 <tr><td>GPU utilization and memory</td><td>NVIDIA DCGM exporter</td></tr>
 <tr><td>Copies, demand, floor, minutes without room</td><td>The scaler's log</td></tr>
-<tr><td>Minutes in which the active members did not fit</td><td>Weekly report</td></tr>
+<tr><td>Minutes in which the active members did not fit</td><td>Report</td></tr>
 </tbody></table></div>
 <div class="scroll"><table class="stack">
 <caption>Table 17. Alerts. The repository also has a Grafana dashboard.</caption>
@@ -938,7 +938,7 @@ scaler: {mode: dry_run}</code></pre>
 <tr><td>7. Runs on what is there</td><td>New programs: <code>tgs-gpu</code> per GPU, <code>tgs-machine</code> per machine, <code>tgs</code> once</td></tr>
 <tr><td>8. Few rights</td><td>Copies changed for a deployment without <code>copies</code> in its record: 0</td></tr>
 <tr><td>9. A change of tier is one edit</td><td>Failed requests during a change: 0</td></tr>
-<tr><td>10. GPUs follow traffic</td><td>Average utilization and number of serving GPUs, against the first weekly report</td></tr>
+<tr><td>10. GPUs follow traffic</td><td>Average utilization and number of serving GPUs, against the first report</td></tr>
 </tbody></table></div>
 </div></section>
 
@@ -1053,7 +1053,7 @@ scaler: {mode: dry_run}</code></pre>
 <li><strong>When the busy models fit, nobody waits.</strong> In the first three runs, two of 467 requests had to wait for a wake: 0.9 and 1.0&nbsp;s. All others began within 0.12&nbsp;s. These runs are a light test. In the third one, only the embedding model got requests during the 38&nbsp;s, and its main copy was in the group that stayed. Afterwards, the main copy of the 4B model did not load again before the end, so its second copy answered all 19 requests.</li>
 <li><strong>When more models are busy than fit, they take turns.</strong> In the last run, busy models paused 90 times in 100&nbsp;s. Nobody was refused, and no answer was cut. The price is the wait: half of the requests waited over 0.7&nbsp;s, and a running answer stopped for up to 3.2&nbsp;s.</li>
 <li><strong>A model with short requests waits more often.</strong> Idle models go to sleep first, and the embedding model is idle between its requests. Its median wait was 1.1&nbsp;s, that of the 4B model 0.3&nbsp;s.</li>
-<li><strong>The last run is a limit test, not a goal.</strong> A deployment that is this busy for long should have its own GPU. The weekly report suggests one, and with <code>copies: auto</code> the scaler lends it one.</li>
+<li><strong>The last run is a limit test, not a goal.</strong> A deployment that is this busy for long should have its own GPU. The report suggests one, and with <code>copies: auto</code> the scaler lends it one.</li>
 </ul>
 <h3 id="post-pause">3.3 What a pause does to an answer</h3>
 <p>We paused two chat models in the middle of their answers, on an A10 with 24&nbsp;GB, and compared the text with that of a run without a pause.</p>

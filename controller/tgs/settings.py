@@ -106,6 +106,7 @@ class Placement:
     history_days: int = 14
     idle_after_minutes: int = 10
     idle_share: float = 0.5
+    slice_weights_share: float = 0.5  # of a slice, that the weights may fill: the rest is for the KV cache
     sleeping_memory_gb: float = 2.0  # GPU memory that a vLLM server keeps while it sleeps
     server_ram_gb: float = 10.0  # system RAM of a vLLM server, on top of the weights
     copy_gb_per_s: float = 20.0  # between RAM and GPU; docs/install.md says how to measure it
@@ -119,7 +120,7 @@ class Scaler:
     remove_below_load: float = 0.3
     remove_after_minutes: int = 30
     actions_per_minute: int = 4
-    start_timeout_minutes: int = 15
+    start_timeout_minutes: int = 15  # until a new copy or a sleeping model answers
     failed_after_minutes: int = 3  # without an answer, a copy or a machine counts as failed
     ssh_user: str = "tgs"
 

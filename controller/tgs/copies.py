@@ -23,7 +23,8 @@ class Need:
     sharing: str | None = None  # for a deployment of a sleep group, in place of its demand
 
     def wanted(self, rule: Scaler, held: int) -> int:
-        """Up at 70% load, down by one after 30 minutes under 30%. Without metrics, as many as there are.
+        """Up at `add_at_load`, down by one when all recent minutes were under `remove_below_load`. Without metrics, as
+        many as there are.
 
         `held` counts the copies that start or drain too. So a copy that is ready just after a peak still
         serves, and a draining copy returns to the route when the load does.

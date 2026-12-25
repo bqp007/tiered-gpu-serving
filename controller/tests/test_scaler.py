@@ -123,6 +123,14 @@ def test_when_no_machine_or_no_traefik_answers_the_scaler_does_nothing(acting, w
     assert "no action" in acting.round(NOW) and world.requests == []
 
 
+def test_the_log_says_why_a_machine_or_a_router_does_not_answer(scaler, world):
+    world.silent = {"gpu-b.internal", "router-2.internal"}
+    assert scaler.round(NOW)["no answer"] == {
+        "gpu-b": "gpu-b.internal: no answer",
+        "router-2.internal": "no answer of Traefik's API at http://router-2.internal:8080",
+    }
+
+
 def test_a_copy_joins_the_route_only_when_its_own_model_answers(acting, world):
     urls = [world.add("gpu-a.internal"), world.add("gpu-b.internal")]
     world.answers_as = "another-model"
@@ -140,17 +148,17 @@ def test_a_crashed_copy_is_stopped_and_replaced(acting, world):
     assert ("gpu-b.internal", "start chat-large 0") in world.requests
 
 
-def test_floors_are_measured_again_each_week(scaler, metrics):
+def test_floors_are_measured_again_each_day(scaler, metrics):
     assert len(scaler.round(NOW)["actions"]) == 2
     metrics.past_rps = 12.0
-    assert scaler.round(NOW + timedelta(days=6)) is None  # nothing new
-    assert len(scaler.round(NOW + timedelta(weeks=1))["actions"]) == 3
+    assert scaler.round(NOW + timedelta(hours=23)) is None  # nothing new
+    assert len(scaler.round(NOW + timedelta(days=1))["actions"]) == 3
 
 
-def test_floors_stay_when_their_weekly_refresh_fails_and_change_with_the_record(scaler, metrics, edit):
+def test_floors_stay_when_they_cannot_be_measured_again_and_change_with_the_record(scaler, metrics, edit):
     scaler.round(NOW)
     metrics.silent = True
-    later = NOW + timedelta(weeks=2)
+    later = NOW + timedelta(days=2)
     assert "actions" in scaler.round(later)
     edit("deployments", "capacity: {rps: 6,", "capacity: {rps: 1,")
     assert len(scaler.round(later)["actions"]) == 2  # the old floor no longer counts, and the least one is 2 as well

@@ -31,7 +31,8 @@ type MemberConfig struct {
 	Name    string   `json:"name"`
 	Command []string `json:"command"` // starts vLLM; the port is added
 	WarmUp  WarmUp   `json:"warm_up"`
-	Alone   bool     `json:"alone"` // it has the GPU to itself: it never sleeps, and all requests are for it
+	StartS  float64  `json:"start_s"` // a server that does not answer by then is started again
+	Alone   bool     `json:"alone"`   // it has the GPU to itself: it never sleeps, and all requests are for it
 
 	// Only in a sleep group. The requests for a member that never sleeps have nothing to wait for.
 	Key      string  `json:"key"`       // says which member a request is for; the router adds it
@@ -43,6 +44,8 @@ type WarmUp struct {
 	Path string          `json:"path"`
 	Body json.RawMessage `json:"body"`
 }
+
+func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
 
 func main() {
 	file := flag.String("settings", "/etc/tgs-gpu/tgs-gpu.json", "the members; a changed file is applied")

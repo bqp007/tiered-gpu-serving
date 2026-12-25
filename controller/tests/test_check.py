@@ -44,6 +44,7 @@ def test_each_connection_problem_is_named(problems, world):
     world.up.remove("http://gpu-d.internal:9000")
     assert problems() == SEARCH | {
         "gpu-c.internal: tgs-machine": "gpu-c.internal: no answer",
+        "gpu-c.internal: list of copies": "gpu-c.internal: no answer",
         "router-1.internal: Traefik's API": "no answer at http://router-1.internal:8080",
         "router-2.internal: tgs-machine": "run `tgs files` and copy its folder there: not up to date: backends",
         "router-2.internal: sleep groups": "these copies cannot answer: chat-small-1, search-rerank-2",

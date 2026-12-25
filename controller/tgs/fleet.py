@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from .settings import Company
@@ -50,6 +50,7 @@ class Fleet:
     reached: frozenset[str] = frozenset()  # URLs whose health check in Traefik is good
     doubtful: frozenset[tuple[str, str]] = frozenset()  # machine and device where a copy did not start
     sleeping: frozenset[str] = frozenset()  # deployments with a copy in a sleep group that can answer
+    errors: Mapping[str, str] = field(default_factory=dict)  # by machine or router that does not answer: why
 
 
 def free_devices(company: Company, taken: Mapping[str, Collection[str]]) -> dict[tuple[str, str], tuple[str, ...]]:

@@ -62,12 +62,14 @@ class Observer:
         machines = {name: machine for name, machine in company.machines.items() if machine.devices}
         with ThreadPoolExecutor(max_workers=32) as pool:
             traefiks = list(pool.map(lambda i: traefik_state(self.get, i.api_url), company.router.instances))
-            answers = dict(zip(machines, pool.map(lambda m: self._list(company, m), machines.values()), strict=True))
-            if not any(answers.values()):
-                raise NotSure("no GPU machine answers")
+            results = dict(zip(machines, pool.map(lambda m: self._list(company, m), machines.values()), strict=True))
+            errors = {name: str(result) for name, result in results.items() if isinstance(result, MachineError)}
+            answers = {name: result for name, result in results.items() if name not in errors}
+            if not answers:
+                raise NotSure(f"no GPU machine answers: {'; '.join(errors.values())}")
             if not any(traefiks):
                 raise NotSure("no Traefik instance answers")
-            found = [(name, entry) for name, answer in answers.items() if answer for entry in answer["copies"]]
+            found = [(name, entry) for name, answer in answers.items() for entry in answer["copies"]]
             urls = [f"http://{machines[name].address}:{entry['port']}" for name, entry in found]
             health = list(pool.map(lambda url: self.get(f"{url}/health"), urls))
             metrics = list(pool.map(lambda url: self.get(f"{url}/metrics"), urls))
@@ -91,12 +93,14 @@ class Observer:
             )
             for (machine, entry), url, answer, page in zip(found, urls, health, metrics, strict=True)
         ]
-        verdict = self._health.judge(company.scaler, {name: bool(a) for name, a in answers.items()}, seen, now)
+        verdict = self._health.judge(company.scaler, {name: name in answers for name in machines}, seen, now)
         taken = {
             name: {*answer["busy"], *(device for entry in answer["copies"] for device in entry["devices"])}
             for name, answer in answers.items()
-            if answer
         }
+        for instance, state in zip(company.router.instances, traefiks, strict=True):
+            if not state:
+                errors[instance.address] = f"no answer of Traefik's API at {instance.api_url}"
         return Fleet(
             copies=verdict.copies,
             free=free_devices(company, taken),
@@ -106,6 +110,7 @@ class Observer:
             reached=frozenset(reached),
             doubtful=verdict.doubtful,
             sleeping=frozenset(n for n, d in deployments.items() if all(routes.can_answer(d, s) for s in states)),
+            errors=errors,
         )
 
     def act(self, company: Company, action: Action) -> str:
@@ -128,11 +133,11 @@ class Observer:
             return ""
         return self.ask(user, address, f"stop {action.deployment} {action.device}")["log"]
 
-    def _list(self, company: Company, machine: Machine) -> dict[str, Any] | None:
+    def _list(self, company: Company, machine: Machine) -> dict[str, Any] | MachineError:
         try:
             return self.ask(company.scaler.ssh_user, machine.address, "list")
-        except MachineError:
-            return None
+        except MachineError as error:
+            return error
 
 
 def traefik_state(get: Callable[[str], str | None], api_url: str) -> dict[str, Any] | None:

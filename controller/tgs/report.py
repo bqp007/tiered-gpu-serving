@@ -1,4 +1,4 @@
-"""The weekly report. It measures and suggests; it changes nothing, and no other module needs it."""
+"""The report. It measures and suggests; it changes nothing, and no other module needs it."""
 
 from __future__ import annotations
 
@@ -12,9 +12,10 @@ from . import prometheus
 from .copies import copies_for, least_copies
 from .settings import Company, Deployment, members_of, room_gb
 from .tiers import Suggestion, suggest_tier
-from .traffic import Traffic, active_minutes
+from .traffic import MINUTES_A_DAY, Traffic, active_minutes
 
 TIER_NAMES = {None: "not managed", "dedicated": "Dedicated", "warm_slice": "Warm slice", "sleep_group": "Sleep group"}
+HARDLY_USED = 0.1  # utilization of a GPU
 
 
 @dataclass(frozen=True)
@@ -77,7 +78,7 @@ def build_report(
         now=now,
         days_asked=days,
         # A suggestion is as good as the history behind it.
-        minutes_found=min([days * 1440, *(traffic[name].known_minutes for name in deployments)]),
+        minutes_found=min([days * MINUTES_A_DAY, *(traffic[name].known_minutes for name in deployments)]),
         gpus=gpus,
         moves=moves,
         crowded_minutes={name: _crowded_minutes(company, deployments, name, traffic) for name in company.sleep_groups},
@@ -130,12 +131,13 @@ def _crowded_minutes(
 def render(report: Report) -> str:
     known = [g.utilization for g in report.gpus if not math.isnan(g.utilization)]
     average = sum(known) / len(known) if known else math.nan
-    days = report.minutes_found / 1440
+    days = report.minutes_found / MINUTES_A_DAY
     lines = [
-        f"# Weekly GPU report: {report.now.date()}",
+        f"# GPU report: {report.now.date()}",
         "",
         f"- History: {days:.1f} of {report.days_asked} days{'' if days >= report.days_asked else ' (provisional)'}",
-        f"- GPUs: {len(report.gpus)}, average utilization {_percent(average)}, {sum(v < 0.1 for v in known)} under 10%",
+        f"- GPUs: {len(report.gpus)}, average utilization {_percent(average)}, "
+        f"{sum(v < HARDLY_USED for v in known)} under {_percent(HARDLY_USED)}",
         *_table(
             ["Machine", "GPU", "Utilization", "Memory used"],
             [[g.machine, g.number, _percent(g.utilization), _gb(g.memory_gb)] for g in report.gpus],

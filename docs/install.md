@@ -34,7 +34,7 @@ A team that uses only sleep groups needs neither `tgs-machine` nor the SSH key.
    print(8 / (time.time() - began), "GB/s")'
    ```
 
-   A sleeping model wakes at this speed. Set the result as `placement.copy_gb_per_s`: the weekly report uses it to judge
+   A sleeping model wakes at this speed. Set the result as `placement.copy_gb_per_s`: the report uses it to judge
    whether a model can share. From 20 GB/s on, a wake takes about as long as in our [results](../benchmarks/README.md).
 
 3. Run `tgs files` on the control machine. It writes one folder for each machine to `out/machines/`. Copy the folder of

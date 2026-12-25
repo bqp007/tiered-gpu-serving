@@ -27,7 +27,7 @@ def test_a_sleep_group_gets_each_members_memory_flags_and_wait(write):
     settings = json.loads((folder / "tgs-gpu.json").read_text())
     assert settings["room_mb"] == 76_000  # 80 GB minus 2 members x 2 GB asleep
     [rerank, _] = settings["members"]
-    assert rerank["memory_mb"] == 4_000 and rerank["wait_s"] == 5
+    assert (rerank["memory_mb"], rerank["wait_s"], rerank["start_s"]) == (4_000, 5, 900)
     command = " ".join(rerank["command"])
     assert "--gpu-memory-utilization 0.0500 --kv-cache-memory-bytes 2900000000" in command  # 4 GB minus the weights
     assert "--enable-sleep-mode" in command and "--max-model-len 1024" in command
@@ -39,7 +39,7 @@ def test_a_copy_of_its_own_uses_the_whole_device_and_never_sleeps(company, deplo
     text = copy_compose_file(company, replace(managed(deployments)["chat-small"], serving_flags=("--x", "$HOME")))
     file = yaml.safe_load(text)
     assert file["services"]["tgs-gpu"]["environment"] == {"NVIDIA_VISIBLE_DEVICES": "${TGS_DEVICES}"}
-    assert file["services"]["tgs-gpu"]["configs"] == [{"source": "settings", "target": SETTINGS}]
+    assert file["services"]["tgs-gpu"]["configs"] == [{"source": "settings", "target": str(SETTINGS)}]
     content = file["configs"]["settings"]["content"]
     assert "$$HOME" in content  # compose reads a single $ as one of its variables
     [member] = json.loads(content)["members"]

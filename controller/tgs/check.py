@@ -79,6 +79,9 @@ def _records(company: Company, deployments: dict[str, Deployment], observer: Obs
     except NotSure as error:
         yield "copies", str(error)
         return
+    for name, error in fleet.errors.items():
+        if name in company.machines:
+            yield f"{company.machines[name].address}: list of copies", error
     # `_routers` has reported a router that does not answer. Here, only the others count.
     fleet = replace(fleet, routes=tuple(route for route in fleet.routes if route is not None))
     for name in managed(deployments):
