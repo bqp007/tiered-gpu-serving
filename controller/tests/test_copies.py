@@ -5,9 +5,9 @@ from dataclasses import replace
 
 import pytest
 
-from tgs.copies import Need, measured_floor, need_of, too_busy_to_share
+from tgs.decisions.copies import Need, measured_floor, need_of, too_busy_to_share
+from tgs.decisions.traffic import Traffic
 from tgs.settings import Scaler
-from tgs.traffic import Traffic
 
 LOAD = 0.7
 GAP = math.nan

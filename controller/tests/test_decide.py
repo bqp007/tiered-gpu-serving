@@ -4,10 +4,10 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from tgs.copies import Need, need_of
-from tgs.decide import decide, plan_for
+from tgs.commands.replay import SimulatedFleet
+from tgs.decisions.copies import Need, need_of
+from tgs.decisions.decide import decide, plan_for
 from tgs.fleet import Route, SetRoute, Start, Stop
-from tgs.replay import SimulatedFleet
 from tgs.settings import Capacity, Scaler
 
 H100, A100 = "H100-80GB", "A100-80GB"

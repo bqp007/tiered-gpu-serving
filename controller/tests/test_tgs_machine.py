@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tgs.files import machine_settings, version
+from tgs.commands.files import machine_settings, version
 
 SCRIPT = Path(__file__).parent.parent / "tgs-machine"
 DEVICES = {"0": 9000, "1": 9010, "2": 9020, "3": 9030, "5:1": 9051}

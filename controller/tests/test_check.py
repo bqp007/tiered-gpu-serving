@@ -5,8 +5,8 @@ from dataclasses import replace
 import pytest
 from world import World
 
-from tgs.check import everything
-from tgs.observer import Observer
+from tgs.commands.check import everything
+from tgs.connections.observer import Observer
 
 
 @pytest.fixture

@@ -7,12 +7,12 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 
+from ..connections.observer import MachineError, NotSure, Observer
+from ..decisions.decide import Plan, plan_for
+from ..fleet import Action, Fleet, Start, Stop
+from ..settings import Company, Deployment, managed
 from . import check
-from .decide import Plan, plan_for
 from .files import machine_settings
-from .fleet import Action, Fleet, Start, Stop
-from .observer import MachineError, NotSure, Observer
-from .settings import Company, Deployment, managed
 
 LOOK_EVERY_S = 5
 TRIES = 12  # of a step that changes nothing: a minute

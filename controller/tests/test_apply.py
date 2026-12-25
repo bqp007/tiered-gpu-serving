@@ -5,8 +5,8 @@ from dataclasses import replace
 import pytest
 from world import World
 
-from tgs.apply import LOOK_EVERY_S, NotApplied, apply
-from tgs.observer import Observer
+from tgs.commands.apply import LOOK_EVERY_S, NotApplied, apply
+from tgs.connections.observer import Observer
 
 
 class Command:

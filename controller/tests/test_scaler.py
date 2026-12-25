@@ -8,10 +8,10 @@ import pytest
 from conftest import EXAMPLES
 from world import World
 
-from tgs.observer import Observer
-from tgs.prometheus import PrometheusError
-from tgs.scaler import Scaler
-from tgs.traffic import Traffic
+from tgs.commands.scaler import Scaler
+from tgs.connections.observer import Observer
+from tgs.connections.prometheus import PrometheusError
+from tgs.decisions.traffic import Traffic
 
 NOW = datetime(2027, 1, 4, 12, tzinfo=UTC)
 

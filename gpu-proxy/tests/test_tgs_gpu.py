@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tgs.files import copy_compose_file, machine_files
+from tgs.commands.files import copy_compose_file, machine_files
 from tgs.settings import SleepGroup, WarmUp
 
 ROOT = Path(__file__).parents[2]

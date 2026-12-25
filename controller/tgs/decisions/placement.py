@@ -7,8 +7,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import IntEnum
 
-from .fleet import Fleet, Start
-from .settings import Company, Deployment, ManagedDeployment
+from ..fleet import Fleet, Start
+from ..settings import Company, Deployment, ManagedDeployment
 
 
 class Rank(IntEnum):

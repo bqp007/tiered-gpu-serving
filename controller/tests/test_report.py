@@ -6,9 +6,9 @@ from datetime import UTC, datetime
 
 import pytest
 
-from tgs.report import build_report, render, write_report
+from tgs.commands.report import build_report, render, write_report
+from tgs.decisions.traffic import Traffic
 from tgs.settings import Capacity, Machine, SleepGroup
-from tgs.traffic import Traffic
 
 NOW = datetime(2027, 2, 1, 12, tzinfo=UTC)
 A100 = "A100-80GB"

@@ -8,11 +8,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import prometheus
-from .copies import copies_for, least_copies
-from .settings import Company, Deployment, members_of, room_gb
-from .tiers import Suggestion, suggest_tier
-from .traffic import MINUTES_A_DAY, Traffic, active_minutes
+from ..connections import prometheus
+from ..decisions.copies import copies_for, least_copies
+from ..decisions.tiers import Suggestion, suggest_tier
+from ..decisions.traffic import MINUTES_A_DAY, Traffic, active_minutes
+from ..settings import Company, Deployment, members_of, room_gb
 
 TIER_NAMES = {None: "not managed", "dedicated": "Dedicated", "warm_slice": "Warm slice", "sleep_group": "Sleep group"}
 HARDLY_USED = 0.1  # utilization of a GPU

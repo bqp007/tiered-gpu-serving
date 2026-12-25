@@ -4,7 +4,7 @@ from dataclasses import replace
 import pytest
 import yaml
 
-from tgs.files import SETTINGS, copy_compose_file, version, vllm_command, write_files
+from tgs.commands.files import SETTINGS, copy_compose_file, version, vllm_command, write_files
 from tgs.settings import managed
 
 

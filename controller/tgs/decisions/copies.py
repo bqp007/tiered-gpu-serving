@@ -6,7 +6,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .settings import Company, Deployment, ManagedDeployment, Scaler
+from ..settings import Company, Deployment, ManagedDeployment, Scaler
 from .traffic import Traffic
 
 LATEST_MINUTES = 3  # an older last value counts as missing

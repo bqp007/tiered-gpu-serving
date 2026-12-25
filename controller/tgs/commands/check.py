@@ -7,12 +7,12 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from . import prometheus
-from .decide import plan_for
+from ..connections import prometheus
+from ..connections.observer import MachineError, NotSure, Observer, traefik_state
+from ..connections.routes import can_answer, sleeping_services
+from ..decisions.decide import plan_for
+from ..settings import Company, Deployment, managed
 from .files import copy_compose_file, machine_settings, version
-from .observer import MachineError, NotSure, Observer, traefik_state
-from .routes import can_answer, sleeping_services
-from .settings import Company, Deployment, managed
 
 Found = Iterator[tuple[str, str | None]]  # what was checked, and the problem, if any
 

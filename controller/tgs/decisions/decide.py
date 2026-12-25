@@ -7,11 +7,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
-from . import routes
+from ..connections import routes
+from ..fleet import Action, Copy, Fleet, SetRoute, Stop
+from ..settings import Company, Deployment, ManagedDeployment, managed
 from .copies import Need, least_copies, need_of
-from .fleet import Action, Copy, Fleet, SetRoute, Stop
 from .placement import Missing, Rank, covered, place
-from .settings import Company, Deployment, ManagedDeployment, managed
 
 
 @dataclass(frozen=True)

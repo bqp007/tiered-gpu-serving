@@ -157,3 +157,17 @@ The report shows the utilization of each GPU, the suggested tier of each deploym
 that the move would free. A deployment whose record lacks a field is listed with the missing field. For each sleep
 group, it counts the minutes in which the active members did not fit awake together, also with one other machine lost.
 It only reads Prometheus, and no other part needs it.
+
+## The code
+
+In `tgs/`, `cli.py` is the command, `settings.py` reads and checks your two files, and `fleet.py` describes what runs
+and the steps that change it. The rest is in three folders:
+
+| Folder | What it does | Modules |
+| --- | --- | --- |
+| `commands/` | One module for each command that you run | `files`, `check`, `apply`, `report`, `scaler`, and `replay` for `tgs scaler replay` |
+| `decisions/` | The rules. They open no file and no connection, so a test needs no machine | `traffic`: how busy a deployment is. `tiers`: which tier fits. `copies`: how many copies. `placement`: on which GPUs. `decide`: the next steps |
+| `connections/` | What goes to and comes from other programs | `observer`: the GPU machines and routers. `health`: when a copy counts as ready or failed. `routes`: Traefik's files, and what its API answers. `prometheus`: the metrics |
+
+To change a rule, start in `decisions/`. `tgs-machine`, beside `tgs/`, is a program of its own: it runs on the GPU
+machines and the router machines.
