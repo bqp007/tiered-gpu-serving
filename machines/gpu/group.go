@@ -25,7 +25,7 @@ const (
 
 var (
 	errNotReady = errors.New("a load from disk is in the way: ask another copy")
-	errNotFree  = errors.New("a busy model would have to pause: ask another copy")
+	errNotFree  = errors.New("no free room on the GPU now: ask another copy")
 	errNoRoom   = errors.New("no room on the GPU within the wait limit")
 )
 
@@ -48,10 +48,10 @@ type Member struct {
 	server   *server // nil when off
 	retired  bool    // no longer in the settings; stays until its requests have ended
 	used     time.Time
-	turnFrom time.Time     // its turn on the GPU counts from here; zero: its paused requests do not go on yet
+	stayFrom time.Time     // its stay on the GPU counts from here; zero: its paused requests do not go on yet
 	slept    time.Duration // how long its last sleep took
 	woke     time.Duration // and its last wake, until its paused requests went on
-	failures int           // loads in a row that did not succeed
+	backoff  time.Duration // before its next load, longer after each failure
 	counts   counts
 }
 
@@ -61,23 +61,23 @@ type turn struct {
 	member *Member
 	came   time.Time
 	result chan error // of a request
-	ifFree bool       // only if no busy member has to pause for it
+	ifFree bool       // only if no busy member has to pause for it, and no other member waits before it
 
-	// Set when a request is let in: the server to ask, and what ends when that server gets stuck.
+	// Set when a request is let in: the server to ask, and what ends when that server freezes.
 	server *server
-	stuck  context.Context
+	frozen context.Context
 }
 
 func (m *Member) busy() bool   { return m.server != nil && m.server.requests > 0 }
 func (m *Member) paused() bool { return (m.state == asleep || m.state == sleeping) && m.busy() }
 
-// turnLeft is how long a busy member stays awake at least: as long as its sleep and its wake take, counted from the
-// moment its requests go on. So every answer advances with each turn, and the GPU works at least half of the time.
-func (m *Member) turnLeft() time.Duration {
-	if m.turnFrom.IsZero() {
+// stayLeft is how long a busy member stays awake at least: as long as its sleep and its wake take, counted from the
+// moment its requests go on. So every answer advances with each stay, and the GPU works at least half of the time.
+func (m *Member) stayLeft(now time.Time) time.Duration {
+	if m.stayFrom.IsZero() {
 		return time.Minute // its first progress ends this
 	}
-	return m.slept + m.woke - time.Since(m.turnFrom)
+	return m.slept + m.woke - now.Sub(m.stayFrom)
 }
 
 // Apply loads new members, lets those that left end their requests, and does both for a changed command. The others go
@@ -125,20 +125,19 @@ func (g *Group) Stop() {
 	}
 }
 
-// WithKey returns the member that a request is for. A member without a key has the GPU to itself, and takes all.
+// WithKey returns the member that a request is for.
 func (g *Group) WithKey(key string) *Member {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, m := range g.members {
-		if !m.retired && (m.Key == "" || subtle.ConstantTimeCompare([]byte(m.Key), []byte(key)) == 1) {
+		if !m.retired && (m.Alone || subtle.ConstantTimeCompare([]byte(m.Key), []byte(key)) == 1) {
 			return m
 		}
 	}
 	return nil
 }
 
-// Ready says whether requests can reach the member without a load from disk, and its server is not stuck. Without a
-// name, it says so of all members.
+// Ready says whether requests can reach the member soon. Without a name, it says so of all members.
 func (g *Group) Ready(name string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -148,7 +147,7 @@ func (g *Group) Ready(name string) bool {
 			continue
 		}
 		found = true
-		if m.state == off || m.state == loading || m.state == leaving || m.server.stuck.Err() != nil {
+		if g.outOfReach(m) != nil {
 			return false
 		}
 	}
@@ -172,8 +171,7 @@ func (g *Group) Enter(ctx context.Context, m *Member, ifFree bool) (*turn, error
 		g.mu.Lock()
 	case <-ctx.Done():
 		g.mu.Lock()
-		if i := slices.Index(g.queue, t); i >= 0 {
-			g.queue = slices.Delete(g.queue, i, i+1)
+		if g.drop(t) {
 			err = context.Cause(ctx)
 			g.plan()
 		} else {
@@ -198,6 +196,16 @@ func (g *Group) Leave(t *turn) {
 	g.plan()
 }
 
+// drop takes a turn out of the queue, and says whether it was still there.
+func (g *Group) drop(t *turn) bool {
+	i := slices.Index(g.queue, t)
+	if i < 0 {
+		return false
+	}
+	g.queue = slices.Delete(g.queue, i, i+1)
+	return true
+}
+
 // plan lets requests in and gives the GPU to the oldest turn. It runs after each change, with mu held.
 //
 // Requests for an awake member come first, so a wake serves all who waited for it. After that, while the oldest turn
@@ -209,44 +217,45 @@ func (g *Group) plan() {
 			g.sleep(m)
 		}
 	}
-	waiting := false // the oldest turn, for room
+	now := time.Now() // read once: a stay that ends between two readings would set no alarm
 	next := time.Hour
-	for i := 0; i < len(g.queue); i++ { // a pause adds a turn at the end
-		t := g.queue[i]
+	var first *turn // the oldest that waits for room
+	for _, t := range slices.Clone(g.queue) {
 		m, load := t.member, t.member.state == off
 		if m.state != asleep && !load || g.loadInTheWay(m) {
 			continue
 		}
-		if left := loadPatience - time.Since(t.came); load && left > 0 {
+		if left := loadPatience - now.Sub(t.came); load && left > 0 {
 			next = min(next, left)
 			continue
 		}
-		leavers, enough := g.leavers(m, func(o *Member) bool { return load || !o.busy() || o.turnLeft() <= 0 })
-		if t.ifFree && (!enough || slices.ContainsFunc(leavers, (*Member).busy)) {
+		sleepers, enough := g.mustSleep(m, func(o *Member) bool { return load || !o.busy() || o.stayLeft(now) <= 0 })
+		behind := first != nil && first.member != m
+		if t.ifFree && (behind || !enough || slices.ContainsFunc(sleepers, (*Member).busy)) {
 			t.result <- errNotFree
-			g.queue = slices.Delete(g.queue, i, i+1)
-			i--
+			g.drop(t)
 			continue
 		}
-		if waiting {
+		if first != nil || enough && g.giveRoom(m, sleepers) {
 			continue
 		}
-		waiting = !enough || !g.enter(m, leavers)
-		if !enough {
-			for _, o := range g.members {
-				if left := o.turnLeft(); o.state == awake && o.busy() && left > 0 {
-					next = min(next, left)
-				}
+		first = t
+		if enough {
+			continue // the room comes when the sleepers sleep
+		}
+		for _, o := range g.members {
+			if left := o.stayLeft(now); o.state == awake && o.busy() && left > 0 {
+				next = min(next, left)
 			}
 		}
 	}
-	if !waiting && !slices.ContainsFunc(g.members, (*Member).paused) {
+	if first == nil && !slices.ContainsFunc(g.members, (*Member).paused) {
 		for _, t := range g.queue { // loads take the room that nobody else needs now, side by side
 			if t.member.state != off {
 				continue
 			}
-			leavers, enough := g.leavers(t.member, func(o *Member) bool { return !o.busy() })
-			if enough && !g.enter(t.member, leavers) {
+			sleepers, enough := g.mustSleep(t.member, func(o *Member) bool { return !o.busy() })
+			if enough && !g.giveRoom(t.member, sleepers) {
 				break
 			}
 		}
@@ -269,26 +278,33 @@ func (g *Group) settle() {
 		if t.result == nil {
 			return m.state == off && m.retired || m.state != off && !m.paused()
 		}
-		notSoon := m.state == off || m.state == loading || m.state == leaving || m.state == asleep && g.loadInTheWay(m)
-		switch {
-		case m.retired || notSoon:
-			t.result <- errNotReady
-		case m.server.stuck.Err() != nil:
-			t.result <- errStuck
-		case m.state == awake:
+		err := g.outOfReach(m)
+		if err == nil {
+			if m.state != awake {
+				return false
+			}
 			m.server.requests++
-			t.server, t.stuck = m.server, m.server.stuck
-			t.result <- nil
-		default:
-			return false
+			t.server, t.frozen = m.server, m.server.frozen
 		}
+		t.result <- err
 		return true
 	})
 }
 
-// leavers returns the members that must sleep so that m fits, of those that `may`, and whether that is enough: idle
+// outOfReach says why requests cannot reach m soon, if so.
+func (g *Group) outOfReach(m *Member) error {
+	switch {
+	case m.retired, m.state == off, m.state == loading, m.state == leaving, m.state == asleep && g.loadInTheWay(m):
+		return errNotReady
+	case m.server.frozen.Err() != nil:
+		return errFrozen
+	}
+	return nil
+}
+
+// mustSleep returns the members that must sleep so that m fits, of those that `may`, and whether that is enough: idle
 // ones first, the longest unused first.
-func (g *Group) leavers(m *Member, may func(*Member) bool) (chosen []*Member, enough bool) {
+func (g *Group) mustSleep(m *Member, may func(*Member) bool) (chosen []*Member, enough bool) {
 	soon := m.MemoryMB // when all that are on their way have arrived
 	var candidates []*Member
 	for _, o := range g.members {
@@ -311,9 +327,9 @@ func (g *Group) leavers(m *Member, may func(*Member) bool) (chosen []*Member, en
 	return chosen, soon <= g.roomMB
 }
 
-// enter sends the leavers to sleep and, if the room is free already, wakes or loads m.
-func (g *Group) enter(m *Member, leavers []*Member) bool {
-	for _, o := range leavers {
+// giveRoom sends the sleepers to sleep and, if the room is free already, wakes or loads m.
+func (g *Group) giveRoom(m *Member, sleepers []*Member) bool {
+	for _, o := range sleepers {
 		if o.busy() && m.state == off { // a load takes too long to pause for
 			o.state = leaving
 			continue
@@ -353,25 +369,25 @@ func (g *Group) loadInTheWay(m *Member) bool {
 }
 
 func (g *Group) sleep(m *Member) {
-	g.change(m, sleeping, asleep, func(s *server) error { return s.setSleeping(true, stuckAfter) })
+	g.change(m, sleeping, asleep, func(s *server) error { return s.setSleeping(true, killAfter) })
 }
 
 func (g *Group) wake(m *Member) {
 	m.counts.wakes++
-	g.change(m, waking, awake, func(s *server) error { return s.setSleeping(false, stuckAfter) })
+	g.change(m, waking, awake, func(s *server) error { return s.setSleeping(false, killAfter) })
 }
 
 // load starts the member's vLLM. Whenever that server ends, the member gets a new turn to load.
 func (g *Group) load(m *Member) {
 	m.state = loading
-	s, err := launch(m.Command, m.WarmUp)
+	s, err := launch(m.MemberConfig)
 	if err != nil {
 		log.Printf("%s: %v", m.Name, err)
 		go g.lost(m)
 		return
 	}
 	m.server = s
-	if m.MemoryMB == 0 { // it has the GPU to itself
+	if m.Alone {
 		g.change(m, loading, awake, (*server).comeUp)
 	} else {
 		g.change(m, loading, asleep, func(s *server) error {
@@ -406,14 +422,14 @@ func (g *Group) change(m *Member, during, after state, step func(*server) error)
 			return
 		}
 		log.Printf("%s: %s after %.2f s", m.Name, after, took.Seconds())
-		m.state, m.used, m.failures = after, time.Now(), 0
+		m.state, m.used, m.backoff = after, time.Now(), 0
 		switch during {
 		case sleeping:
 			m.slept = took
 		case waking:
-			m.woke, m.turnFrom = took, time.Now()
+			m.woke, m.stayFrom = took, time.Now()
 			if m.busy() {
-				m.turnFrom = time.Time{}
+				m.stayFrom = time.Time{}
 				go g.awaitProgress(m, s, began)
 			}
 		}
@@ -421,13 +437,13 @@ func (g *Group) change(m *Member, during, after state, step func(*server) error)
 	}()
 }
 
-// awaitProgress begins the turn of a member when its paused requests go on: vLLM first computes their context again.
+// awaitProgress begins the stay of a member when its paused requests go on: vLLM first computes their context again.
 func (g *Group) awaitProgress(m *Member, s *server, began time.Time) {
 	for before := s.produced(); ; time.Sleep(100 * time.Millisecond) {
 		goesOn := s.produced() != before
 		g.mu.Lock()
 		if goesOn || !m.busy() || s.ended() {
-			m.woke, m.turnFrom = time.Since(began), time.Now()
+			m.woke, m.stayFrom = time.Since(began), time.Now()
 			g.plan()
 			g.mu.Unlock()
 			return
@@ -443,9 +459,9 @@ func (g *Group) watch(m *Member, s *server) {
 	changed, tested := time.Now(), false
 	for !s.ended() {
 		g.mu.Lock()
-		works := s.requests > 0 && (m.state == awake || m.state == leaving) || s.stuck.Err() != nil
+		owesProgress := s.requests > 0 && (m.state == awake || m.state == leaving) || s.frozen.Err() != nil
 		g.mu.Unlock()
-		if !works {
+		if !owesProgress {
 			changed, tested = time.Now(), false
 		} else if now := s.metrics(ofEngine); now != page && now != "" {
 			page, changed, tested = now, time.Now(), false
@@ -453,12 +469,12 @@ func (g *Group) watch(m *Member, s *server) {
 		silent := time.Since(changed)
 		if silent > testAfter && !tested {
 			tested = true
-			go s.warm(stuckAfter) // progress, if the server only waits for a slow client
+			go s.warm(killAfter) // progress, if the server only waits for a slow client
 		}
-		g.setStuck(m, s, silent > giveUpAfter)
-		if silent > stuckAfter {
+		g.setFrozen(m, s, silent > frozenAfter)
+		if silent > killAfter {
 			g.mu.Lock()
-			log.Printf("%s: requests without progress for %s", m.Name, stuckAfter)
+			log.Printf("%s: requests without progress for %s", m.Name, killAfter)
 			m.counts.frozen++
 			g.mu.Unlock()
 			s.kill()
@@ -471,17 +487,17 @@ func (g *Group) watch(m *Member, s *server) {
 	}
 }
 
-func (g *Group) setStuck(m *Member, s *server, stuck bool) {
+func (g *Group) setFrozen(m *Member, s *server, frozen bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	switch was := s.stuck.Err() != nil; {
-	case stuck && !was:
-		log.Printf("%s: no progress for %s, waiting requests are given up", m.Name, giveUpAfter)
+	switch was := s.frozen.Err() != nil; {
+	case frozen && !was:
+		log.Printf("%s: no progress for %s, waiting requests are given up", m.Name, frozenAfter)
 		s.giveUp()
 		g.plan()
-	case was && !stuck:
+	case was && !frozen:
 		log.Printf("%s: makes progress again", m.Name)
-		s.stuck, s.giveUp = context.WithCancel(context.Background())
+		s.frozen, s.giveUp = context.WithCancel(context.Background())
 	}
 }
 
@@ -496,9 +512,8 @@ func (g *Group) lost(m *Member) {
 		return
 	}
 	m.counts.ended++
-	pause := min(time.Second<<m.failures, time.Minute)
-	m.failures = min(m.failures+1, 6)
-	time.AfterFunc(pause, func() {
+	m.backoff = min(max(2*m.backoff, time.Second), time.Minute)
+	time.AfterFunc(m.backoff, func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		g.queue = append(g.queue, &turn{member: m, came: time.Now()})

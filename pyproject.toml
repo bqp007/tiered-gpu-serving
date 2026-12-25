@@ -23,11 +23,13 @@ packages = ["control/tgs"]
 [tool.pytest.ini_options]
 pythonpath = ["control"]
 testpaths = ["control/tests", "machines/tests"]
-markers = ["integration: runs the real tgs-gpu or Traefik; see README, Work on it"]
+markers = ["integration: runs the real tgs-gpu or Traefik. To leave these out: -m 'not integration'"]
 
 [tool.ruff]
 line-length = 120
 src = ["control"]
+extend-include = ["machines/tgs-machine", "lab/vllm"]
+per-file-target-version = {"machines/tgs-machine" = "py39"}
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]

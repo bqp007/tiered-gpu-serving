@@ -43,7 +43,8 @@ def test_a_copy_of_its_own_uses_the_whole_device_and_never_sleeps(company, deplo
     content = file["configs"]["settings"]["content"]
     assert "$$HOME" in content  # compose reads a single $ as one of its variables
     [member] = json.loads(content)["members"]
-    assert not {"--enable-sleep-mode", "--gpu-memory-utilization"} & set(member["command"]) and "key" not in member
+    assert not {"--enable-sleep-mode", "--gpu-memory-utilization"} & set(member["command"])
+    assert member["alone"] and not {"key", "memory_mb", "wait_s"} & set(member)
 
 
 @pytest.mark.parametrize(
@@ -52,13 +53,17 @@ def test_a_copy_of_its_own_uses_the_whole_device_and_never_sleeps(company, deplo
         ((), ["chat-small", "Qwen/Qwen3-4B"]),
         (("--served-model-name", "chat", "chat-v2", "--seed", "1"), ["chat-small", "chat", "chat-v2"]),
         (("--seed", "1", "--served-model-name=chat-small"), ["chat-small"]),
+        (("--api-key=secret",), ["chat-small", "Qwen/Qwen3-4B"]),
     ],
 )
 def test_a_server_answers_to_the_deployment_and_to_the_names_that_clients_send(deployments, flags, names):
-    command = vllm_command(replace(deployments["chat-small"], serving_flags=flags), 80)
+    command = vllm_command(replace(deployments["chat-small"], serving_flags=flags))
     start = command.index("--served-model-name") + 1
-    assert command[start : start + len(names)] == names and command[start + len(names)].startswith("--")
+    end = start + len(names)
+    assert command[start:end] == names and all(word.startswith("--") for word in command[end : end + 1])
     assert command.count("--served-model-name") == 1 and ("--seed" in command) == ("--seed" in flags)
+    if "--api-key=secret" in flags:
+        assert command[end:] == ["--api-key", "secret"]  # tgs-gpu reads the key as a word of its own
 
 
 def test_only_the_owner_can_read_the_files(write):

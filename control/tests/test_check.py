@@ -1,30 +1,12 @@
 """`tgs check --connections` with pretend machines, against Prometheus' HTTP interface."""
 
-import json
-import threading
 from dataclasses import replace
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 from world import World
 
-from tgs.check import everything, machines
-from tgs.fleet import Observer
-
-
-class Prometheus(BaseHTTPRequestHandler):
-    """Knows all machines and three of the four deployments, and asks for a token."""
-
-    def do_GET(self):
-        self.send_response(200 if self.headers["Authorization"] == "Bearer right" else 401)
-        self.end_headers()
-        labels = [{"model_name": name} for name in ("chat-large", "chat-small", "docs-search")]
-        if "Hostname" in self.path:
-            labels = [{"Hostname": name, "gpu": "0"} for name in ("gpu-a", "gpu-b", "gpu-c", "gpu-d")]
-        self.wfile.write(json.dumps({"data": {"result": [{"metric": m, "value": [0, "1"]} for m in labels]}}).encode())
-
-    def log_message(self, *_):
-        pass
+from tgs.check import everything
+from tgs.observer import Observer
 
 
 @pytest.fixture
@@ -38,19 +20,18 @@ def world(company, deployments):
 
 
 @pytest.fixture
-def problems(company, deployments, world, tmp_path):
-    server = HTTPServer(("127.0.0.1", 0), Prometheus)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    token = tmp_path / "token"
+def problems(company, deployments, world, prometheus, tmp_path):
+    """Prometheus knows three of the four deployments, and asks for a token."""
+    prometheus.token, prometheus.deployments = "right", ("chat-large", "chat-small", "docs-search")
+    file = tmp_path / "token"
 
-    def run(password="right"):
-        token.write_text(f"{password}\n")
-        source = replace(company.prometheus, url=f"http://127.0.0.1:{server.server_port}", token_file=str(token))
+    def run(token="right"):
+        file.write_text(f"{token}\n")
+        source = replace(company.prometheus, url=prometheus.url, token_file=str(file))
         found = everything(replace(company, prometheus=source), deployments, Observer(world.ask, world.get))
         return {checked: problem for checked, problem in found if problem}
 
-    yield run
-    server.shutdown()
+    return run
 
 
 SEARCH = {f"Prometheus: requests_{n}": "has no data for search-rerank" for n in ("per_second", "in_progress")}
@@ -69,18 +50,22 @@ def test_each_connection_problem_is_named(problems, world):
     }
 
 
-def test_a_compose_file_of_a_team_only_has_to_be_there(company, deployments):
+def test_a_compose_file_of_a_team_only_has_to_be_there(company, deployments, prometheus):
     records = deployments | {"chat-large": replace(deployments["chat-large"], compose_file="/srv/chat.yaml")}
+    company = replace(company, prometheus=replace(company.prometheus, url=prometheus.url))
     world = World(company, records)
-    assert not any(problem for _, problem in machines(company, records, world.ask))
+
+    def files_not_up_to_date():
+        found = everything(company, records, Observer(world.ask, world.get))
+        return {problem.split(": ")[-1] for what, problem in found if problem and what.endswith("tgs-machine")}
+
+    assert files_not_up_to_date() == set()
     del world.versions["chat-large"]
-    assert {problem.split(": ")[-1] for _, problem in machines(company, records, world.ask) if problem} == {
-        "/srv/chat.yaml"
-    }
+    assert files_not_up_to_date() == {"/srv/chat.yaml"}
 
 
 def test_a_wrong_token_is_named(problems):
-    found = problems(password="wrong")
+    found = problems(token="wrong")
     assert len(found) == 4 and all("401" in problem for problem in found.values())
 
 
@@ -91,3 +76,17 @@ def test_what_runs_is_compared_with_the_records(problems, world):
         "chat-large: copies": "differ from its record: run `tgs apply chat-large`",
         "copies without `copies` in a record": "still run, and nothing here stops them: old-model",
     }
+
+
+def test_a_missing_copy_without_a_free_device_is_a_difference_too(problems, world):
+    world.copies["gpu-b.internal"].clear()
+    world.route_to("http://gpu-a.internal:9000")
+    world.busy = {"gpu-a.internal": ["1", "2", "3"], "gpu-b.internal": ["0", "1", "2", "3"]}
+    assert problems() == SEARCH | {"chat-large: copies": "differ from its record: run `tgs apply chat-large`"}
+
+
+def test_what_no_step_can_hurry_is_named(problems, world):
+    url = "http://gpu-b.internal:9000"
+    world.silent.add(url)
+    world.up.remove(url)
+    assert problems() == SEARCH | {"chat-large: copies": "the copy on gpu-b, device 0, does not answer"}

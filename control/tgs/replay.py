@@ -7,9 +7,10 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
-from . import prometheus
-from .copies import Bounds, Floor, bounds, measured_floor, too_busy_to_share
-from .decide import Action, Copy, Fleet, Load, Plan, Route, SetRoute, Start, decide
+from . import prometheus, routes
+from .copies import Need, measured_floor, need_of
+from .decide import Plan, decide
+from .fleet import Action, Copy, Fleet, Route, SetRoute, Start, free_devices
 from .settings import Company, ScaledDeployment
 from .traffic import Traffic
 
@@ -29,28 +30,27 @@ class SimulatedFleet:
             replace(copy, state="ready" if ready_at <= self.minute else "starting", in_progress=0)
             for copy, ready_at in self.copies.values()
         ]
-        used = {(copy.machine, device) for copy in copies for device in copy.devices}
-        free: dict[tuple[str, str], tuple[str, ...]] = {}
-        for name, machine in self.company.machines.items():
-            for device, kind in machine.devices.items():
-                free[name, kind] = (*free.get((name, kind), ()), *([] if (name, device) in used else [device]))
+        taken: dict[str, set[str]] = {name: set() for name in self.company.machines}
+        for copy in copies:
+            taken[copy.machine].update(copy.devices)
+        free = free_devices(self.company, taken)
         sleeping = frozenset(name for name, d in self.deployments.items() if d.sleep_groups)
         return Fleet(tuple(copies), free, frozenset(), frozenset(), (self.routes,), sleeping=sleeping)
 
     def do(self, action: Action) -> None:
         if isinstance(action, SetRoute):
-            sleeping = bool(self.deployments[action.deployment].sleep_groups)
-            self.routes = self.routes | {action.deployment: Route(frozenset(action.urls), action.limit, sleeping)}
+            route = routes.wanted(self.company, self.deployments[action.deployment], action.urls, action.limit)
+            self.routes = self.routes | {action.deployment: route}
         elif isinstance(action, Start):
             minutes = math.ceil(self.deployments[action.deployment].copy_start_s / 60)
-            address, port = self.company.machines[action.machine].address, self.company.port(action.devices[0])
-            copy = Copy(action.deployment, action.machine, action.devices, f"http://{address}:{port}", "starting")
+            url = self.company.url(action.machine, action.devices[0])
+            copy = Copy(action.deployment, action.machine, action.devices, url, "starting")
             self.copies[action.machine, action.devices[0]] = (copy, self.minute + minutes)
         else:
             del self.copies[action.machine, action.device]
 
-    def step(self, limits: dict[str, Bounds], loads: dict[str, Load]) -> Plan:
-        plan = decide(self.company, self.deployments, limits, loads, self.see())
+    def step(self, needs: dict[str, Need]) -> Plan:
+        plan = decide(self.company, self.deployments, needs, self.see())
         plan = replace(plan, actions=plan.first(self.company.scaler.actions_per_minute))
         for action in plan.actions:
             self.do(action)
@@ -67,7 +67,7 @@ class SimulatedFleet:
 
 @dataclass
 class Result:
-    floor: Floor
+    floor: int
     held_minutes: int = 0  # copies × minutes
     highest: int = 0
     starts: int = 0
@@ -80,20 +80,17 @@ def replay(company: Company, deployments: dict[str, ScaledDeployment], past: dic
     results = {n: Result(measured_floor(deployments[n], past[n], rule.add_at_load)) for n in past}
     demands = {name: traffic.demands(deployments[name].capacity) for name, traffic in past.items()}
 
-    def limits(minute: int) -> dict[str, Bounds]:
-        found = {}
-        for name, d in deployments.items():
-            recent = past[name].before(minute + 1, rule.remove_after_minutes)
-            found[name] = bounds(d, results[name].floor.copies, too_busy_to_share(company, recent))
-        return found
+    def needs(minute: int | None = None) -> dict[str, Need]:
+        """As the scaler finds them in that minute; without one, the floors."""
+        recent = {} if minute is None else {n: t.until(minute, rule.remove_after_minutes) for n, t in past.items()}
+        return {name: need_of(company, d, results[name].floor, recent.get(name)) for name, d in deployments.items()}
 
     fleet = SimulatedFleet(company, deployments)
     longest_start = max(deployments[name].copy_start_s / 60 for name in past)
-    for _ in range(math.ceil(longest_start) + sum(result.floor.copies for result in results.values()) + 2):
-        fleet.step(limits(0), {})  # start the floors before the clock runs
+    for _ in range(math.ceil(longest_start) + sum(result.floor for result in results.values()) + 2):
+        fleet.step(needs())  # start the floors before the clock runs
     for minute in range(max(map(len, demands.values()))):
-        window = slice(max(0, minute - rule.remove_after_minutes), minute + 1)
-        plan = fleet.step(limits(minute), {name: Load.of(values[window]) for name, values in demands.items()})
+        plan = fleet.step(needs(minute))
         started = Counter(action.deployment for action in plan.actions if isinstance(action, Start))
         for name, result in results.items():
             held = fleet.held(name)
@@ -123,7 +120,7 @@ def render(
     results: dict[str, Result],
 ) -> str:
     minutes = max(len(traffic.rps) for traffic in past.values())
-    columns = "{:<28}{:>7}{:>7}{:>9}{:>9}{:>8}{:>15}{:>9}"
+    columns = "{:<28}{:>9}{:>7}{:>9}{:>9}{:>8}{:>15}{:>9}"
     lines = [
         f"Replay of {minutes / 1440:.1f} days. Copies, then minutes:",
         columns.format("deployment", "today", "floor", "average", "highest", "starts", "over capacity", "no room"),
@@ -131,12 +128,14 @@ def render(
     saved: Counter[str] = Counter()
     for name, r in results.items():
         d, average = deployments[name], r.held_minutes / minutes
-        today = len(d.placed_on)
-        saved[d.gpu_type] += (today - average) * d.gpus_per_copy
-        row = (name, today, r.floor.copies, f"{average:.1f}", r.highest, r.starts, r.over_capacity, r.no_room)
+        if d.placed_on:
+            saved[d.device_kind] += (len(d.placed_on) - average) * d.gpus_per_copy
+        today = len(d.placed_on) or "unknown"
+        row = (name, today, r.floor, f"{average:.1f}", r.highest, r.starts, r.over_capacity, r.no_room)
         lines.append(columns.format(*row))
         if past[name].known_minutes < minutes:
             lines.append(f"  metrics for {past[name].known_minutes / minutes:.0%} of the minutes")
-    for gpu_type, gpus in saved.items():
-        lines.append(f"{gpu_type}: on average {abs(gpus):.1f} GPUs {'fewer' if gpus >= 0 else 'more'} than today")
+    for kind, count in saved.items():
+        what = "GPUs" if kind in company.gpu_types else "slices"
+        lines.append(f"{kind}: on average {abs(count):.1f} {what} {'fewer' if count >= 0 else 'more'} than today")
     return "\n".join(lines)

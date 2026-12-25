@@ -3,16 +3,17 @@
 import pytest
 from conftest import EXAMPLES
 
+from tgs import check
 from tgs.cli import main
 
 
 @pytest.fixture
-def tgs(tmp_path, prometheus_url, monkeypatch):
+def tgs(tmp_path, prometheus, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "config").mkdir()
     for name in ("company", "deployments"):
         text = (EXAMPLES / f"{name}.example.yaml").read_text()
-        text = text.replace("http://prometheus.internal:9090", prometheus_url)
+        text = text.replace("http://prometheus.internal:9090", prometheus.url)
         (tmp_path / f"config/{name}.yaml").write_text(text)
     return lambda *args: main(list(args))
 
@@ -33,3 +34,10 @@ def test_an_error_in_the_settings_is_one_line(tgs, tmp_path, capsys):
     assert tgs("files") == 1
     error = capsys.readouterr().err
     assert error.startswith("tgs: ") and "deployments.yaml" in error and error.count("\n") == 1
+
+
+@pytest.mark.parametrize("problem, code", [(None, 0), ("no answer", 1)])
+def test_the_exit_code_of_the_check_says_if_everything_is_well(tgs, monkeypatch, capsys, problem, code):
+    monkeypatch.setattr(check, "everything", lambda *_: iter([("gpu-a: tgs-machine", None), ("gpu-b", problem)]))
+    assert tgs("check", "--connections") == code
+    assert "ok      gpu-a: tgs-machine" in capsys.readouterr().out

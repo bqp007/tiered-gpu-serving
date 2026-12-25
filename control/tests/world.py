@@ -3,15 +3,22 @@
 import json
 from datetime import UTC, datetime, timedelta
 
-from tgs.files import copy_compose_file, helper_settings, version
-from tgs.fleet import MachineError
+import yaml
+
+from tgs.files import copy_compose_file, machine_files, version
+from tgs.observer import MachineError
 from tgs.settings import managed
 
 
 class World:
     def __init__(self, company, deployments, now=None):
         self.company, self.deployments, self.now = company, deployments, now or datetime.now(UTC)
-        self.settings = helper_settings(company, deployments)
+        self.files = machine_files(company, deployments, {n: "key" for n, d in deployments.items() if d.sleep_groups})
+        self.settings = {
+            address: json.loads(files["machine.json"])
+            for address, files in self.files.items()
+            if "machine.json" in files
+        }
         self.versions = {  # of the compose files, the same on all machines
             name: "a-teams-own" if d.compose_file else version(copy_compose_file(company, d))
             for name, d in managed(deployments).items()
@@ -24,6 +31,7 @@ class World:
         self.requests = []
         self.in_progress = 3  # requests in each copy
         self.answers_as = None  # another model on the ports of all copies
+        self.loading = set()  # URLs where tgs-gpu starts vLLM again
 
     def add(self, address, devices=("0",), deployment="chat-large", state="running", age_minutes=60, current=True):
         started = (self.now - timedelta(minutes=age_minutes)).strftime("%Y-%m-%dT%H:%M:%S.123456789Z")
@@ -42,7 +50,7 @@ class World:
         if request == "list":
             return {"copies": self.copies[address], "busy": self.busy.get(address, [])}
         if request == "config":
-            return json.loads(json.dumps(self.settings[address])) | {"versions": self.versions}
+            return self.settings[address] | {"versions": self.versions}
         self.requests.append((address, request))
         what, name, *rest = request.split()
         if what == "route":
@@ -56,13 +64,16 @@ class World:
 
     def get(self, url):
         address = url.split("/")[2].split(":")[0]
-        if address in self.silent or url.rsplit("/", 1)[0] in self.silent:
+        server = url.rsplit("/", 1)[0]
+        if address in self.silent or server in self.silent:
             return None
         if url.endswith("/health"):
-            return ""
+            return None if server in self.loading else ""
         if url.endswith("/metrics"):
             port = int(url.split("/")[2].split(":")[1])
             name = next(c["deployment"] for c in self.copies[address] if c["port"] == port)
+            if server in self.loading:
+                return f'tgs_gpu_state{{model_name="{name}",state="loading"}} 1\n'
             label = f'{{model_name="{self.answers_as or name}"}}'
             waiting = min(self.in_progress, 1)
             running = self.in_progress - waiting
@@ -70,20 +81,22 @@ class World:
         return json.dumps(self._traefik(address))
 
     def _traefik(self, address):
-        services, middlewares = {"api@internal": {}}, {}
+        """What Traefik's API shows of the files in its folder."""
+        state = {"routers": {}, "services": {"api@internal": {}}, "middlewares": {}}
+        for file in self.route_files(address):
+            for kind, entries in file["http"].items():
+                state[kind] |= {f"{name}@file": entry for name, entry in entries.items()}
+        for service in state["services"].values():
+            servers = [server["url"] for server in service.get("loadBalancer", {}).get("servers", [])]
+            service["serverStatus"] = {url: "UP" if url in self.up else "DOWN" for url in servers}
+        return state
 
-        def balancer(urls):
-            status = {url: "UP" if url in self.up else "DOWN" for url in urls}
-            return {"loadBalancer": {"servers": [{"url": url} for url in urls]}, "serverStatus": status}
-
-        for name, d in self.deployments.items():
-            for number, group in enumerate(d.sleep_groups, 1):
-                machine = self.company.machines[self.company.sleep_groups[group].machine].address
-                url = f"http://{machine}:{self.company.port(str(self.company.sleep_groups[group].gpu))}"
-                services[f"{name}-{number}@file"] = balancer([url])
+    def route_files(self, address):
+        """Those of `tgs files`, and those of tgs-machine, which fills in the servers and the limit."""
+        files = [yaml.safe_load(text) for name, text in self.files[address].items() if name.startswith("routes/")]
         for name, (urls, limit) in self.routes[address].items():
-            if name in self.deployments and self.deployments[name].sleep_groups:
-                services[f"{name}-first@file"] = {}  # the failover from these copies to the sleeping ones
-            services[f"{name}-copies@file"] = balancer(urls)
-            middlewares[f"{name}-limit@file"] = {"inFlightReq": {"amount": limit}}
-        return {"services": services, "middlewares": middlewares}
+            file = json.loads(json.dumps(self.settings[address]["routes"][name]))
+            file["http"]["services"][f"{name}-copies"]["loadBalancer"]["servers"] = [{"url": url} for url in urls]
+            file["http"]["middlewares"][f"{name}-limit"]["inFlightReq"]["amount"] = limit
+            files.append(file)
+        return files

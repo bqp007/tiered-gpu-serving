@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from . import prometheus
 from .decide import plan_for
-from .files import copy_compose_file, helper_settings, sleeping_balancers, version
-from .fleet import MachineError, NotSure, Observer, can_answer, traefik_state
+from .files import copy_compose_file, machine_settings, version
+from .observer import MachineError, NotSure, Observer, traefik_state
+from .routes import can_answer, sleeping_services
 from .settings import Company, Deployment, managed
 
 Found = Iterator[tuple[str, str | None]]  # what was checked, and the problem, if any
@@ -17,7 +19,12 @@ Found = Iterator[tuple[str, str | None]]  # what was checked, and the problem, i
 
 def everything(company: Company, deployments: dict[str, Deployment], observer: Observer) -> Found:
     yield from _metrics(company, deployments)
-    yield from machines(company, deployments, observer.ask)
+    for address, settings in machine_settings(company, deployments).items():
+        try:
+            problem = files_on(company, deployments, address, settings, observer.ask)
+        except MachineError as error:
+            problem = str(error)
+        yield f"{address}: tgs-machine", problem
     yield from _routers(company, deployments, observer.get)
     if managed(deployments):
         yield from _records(company, deployments, observer)
@@ -41,27 +48,23 @@ def _metrics(company: Company, deployments: dict[str, Deployment]) -> Found:
         yield f"Prometheus: {name}", problem
 
 
-def machines(company: Company, deployments: dict[str, Deployment], ask: Callable) -> Found:
-    """tgs-machine answers, and has the files that `tgs files` writes now."""
-    versions = {
-        name: version(copy_compose_file(company, d)) for name, d in managed(deployments).items() if not d.compose_file
-    }
-    for address, settings in helper_settings(company, deployments).items():
-        try:
-            answer = ask(company.scaler.ssh_user, address, "config")
-        except MachineError as error:
-            yield f"{address}: tgs-machine", str(error)
-            continue
-        old = {key for key, value in json.loads(json.dumps(settings)).items() if answer.get(key) != value}
-        there = answer.get("versions", {})
+def files_on(
+    company: Company, deployments: dict[str, Deployment], address: str, settings: dict, ask: Callable
+) -> str | None:
+    """Has the machine the files that `tgs files` writes now? `settings`: its machine.json. MachineError: no answer."""
+    answer = ask(company.scaler.ssh_user, address, "config")
+    old = {key for key, value in json.loads(json.dumps(settings)).items() if answer.get(key) != value}
+    versions = answer.get("versions", {})
+    for name, path in settings.get("compose_files", {}).items():
+        d = deployments[name]
         # A team's own file only has to be there.
-        files = settings.get("compose_files", {}).items()
-        old |= {path for name, path in files if name not in there or versions.get(name, there[name]) != there[name]}
-        yield f"{address}: tgs-machine", _missing("run `tgs files` and copy its folder there: not up to date:", old, ())
+        if name not in versions or (not d.compose_file and versions[name] != version(copy_compose_file(company, d))):
+            old.add(path)
+    return _missing("run `tgs files` and copy its folder there: not up to date:", old, ())
 
 
 def _routers(company: Company, deployments: dict[str, Deployment], get: Callable) -> Found:
-    sleepers = [name for d in deployments.values() for name in sleeping_balancers(d)]
+    sleepers = [name for d in deployments.values() for name in sleeping_services(d)]
     for router in company.router.instances if sleepers or managed(deployments) else ():
         state = traefik_state(get, router.api_url)
         yield f"{router.address}: Traefik's API", None if state else f"no answer at {router.api_url}"
@@ -76,9 +79,14 @@ def _records(company: Company, deployments: dict[str, Deployment], observer: Obs
     except NotSure as error:
         yield "copies", str(error)
         return
+    # `_routers` has reported a router that does not answer. Here, only the others count.
+    fleet = replace(fleet, routes=tuple(route for route in fleet.routes if route is not None))
     for name in managed(deployments):
-        plan = plan_for(company, deployments, fleet, name, busy=None)
-        yield f"{name}: copies", f"differ from its record: run `tgs apply {name}`" if plan.actions else None
+        plan = plan_for(company, deployments, fleet, name)
+        problem = plan.waits_for.get(name)
+        if plan.actions or plan.no_room[name]:
+            problem = f"differ from its record: run `tgs apply {name}`"
+        yield f"{name}: copies", problem
     extra = {copy.deployment for copy in fleet.copies} - set(managed(deployments))
     yield "copies without `copies` in a record", _missing("still run, and nothing here stops them:", extra, ())
 

@@ -44,6 +44,7 @@ Any client that reaches the router can call any deployment. Two ways to limit th
 
 - Your existing gateway stays in front, and only it can reach port 80 of the router.
 - vLLM checks a key when it gets `--api-key` in the record's `serving_flags`. `/health` and `/metrics` stay open.
+  Every user of the GPU machine can read the key in its list of processes.
 
 For HTTPS, add an entry point with your certificate to `traefik.yaml`, or end HTTPS at the gateway.
 

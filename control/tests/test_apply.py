@@ -5,74 +5,138 @@ from dataclasses import replace
 import pytest
 from world import World
 
-from tgs.apply import NotApplied, apply
-from tgs.fleet import Observer
+from tgs.apply import LOOK_EVERY_S, NotApplied, apply
+from tgs.observer import Observer
+
+
+class Command:
+    """One `tgs apply chat-small`, after its record got other values."""
+
+    def __init__(self, company, deployments, **changes):
+        self.company = company
+        self.records = deployments | {"chat-small": replace(deployments["chat-small"], **changes)}
+        self.world = World(company, self.records)
+        self.world.in_progress = 0
+        self.said, self.waits = [], 0
+        self.after = {}  # by number of waits: what happens then
+
+    def run(self, name="chat-small", confirm=True):
+        observer = Observer(self.world.ask, self.world.get)
+        apply(self.company, self.records, name, observer, lambda _: confirm, self.said.append, self._wait)
+
+    def _wait(self, seconds):
+        self.waits += 1
+        assert self.waits < 1000, "it never ends"
+        self.after.pop(self.waits, lambda: None)()
+
+    def has_a_copy(self, on="gpu-c.internal", device="4", **options):
+        """Of its own, and in the route."""
+        url = self.world.add(on, (device,), "chat-small", **options)
+        self.world.route_to(url, deployment="chat-small", limit=32)
+        return url
+
+    @property
+    def requests(self):
+        return [request.strip() for _, request in self.world.requests]
 
 
 @pytest.fixture
-def run(company, deployments):
-    def run(tier, before=lambda world: None, confirm=True, name="chat-small"):
-        """Give `chat-small` another tier, apply it, and return the world and what was said."""
-        records = deployments | {"chat-small": replace(deployments["chat-small"], tier=tier)}
-        world, said = World(company, records), []
-        world.in_progress = 0
-        before(world)
-        world.said = said
-        observer = Observer(world.ask, world.get)
-        apply(company, records, name, observer, lambda question: confirm, said.append, lambda seconds: None)
-        return world
-
-    return run
+def command(company, deployments):
+    return lambda tier, **changes: Command(company, deployments, tier=tier, **changes)
 
 
-def test_a_sleeping_deployment_gets_a_copy_of_its_own(run):
-    world = run("dedicated")
-    [start, *routes] = world.requests
+def test_a_sleeping_deployment_gets_a_copy_of_its_own(command):
+    chat = command("dedicated")
+    chat.run()
+    [start, *routes] = chat.world.requests
     assert start == ("gpu-d.internal", "start chat-small 4")  # the fuller machine
     assert {address for address, _ in routes} == {"router-1.internal", "router-2.internal"}
     assert {request for _, request in routes} == {"route chat-small 32 http://gpu-d.internal:9040"}
-    assert "tier dedicated" in world.said[0] and world.said[-1] == "chat-small: done"
+    assert "copies of its own after: 1 on A100-80GB" in chat.said[0] and chat.said[-1] == "chat-small: done"
 
 
-def test_a_copy_goes_when_the_deployment_sleeps_again(run):
-    def before(world):
-        world.route_to(world.add("gpu-c.internal", ("4",), "chat-small"), deployment="chat-small", limit=32)
+def test_a_copy_goes_when_the_deployment_sleeps_again(command):
+    chat = command("sleep_group", copies=1)
+    chat.has_a_copy()
+    chat.run()
+    assert "after: none, it sleeps" in chat.said[0]
+    assert chat.world.requests[-1] == ("gpu-c.internal", "stop chat-small 4")  # after both routers let it go
+    assert chat.requests[:-1] == ["route chat-small 32"] * 2
 
-    world = run("sleep_group", before)
-    assert world.requests[-1] == ("gpu-c.internal", "stop chat-small 4")  # after both routers let it go
-    assert [request.strip() for _, request in world.requests[:-1]] == ["route chat-small 32"] * 2
+
+def test_with_copies_auto_the_scaler_decides_when_a_lent_copy_goes(command):
+    chat = command("sleep_group", copies="auto")
+    chat.has_a_copy()
+    chat.run()
+    assert chat.requests == [] and "1 on A100-80GB, until the scaler takes it back" in chat.said[0]
 
 
 @pytest.mark.parametrize("has_a_gpu", [True, False])
-def test_it_is_not_done_while_no_sleeping_copy_can_answer(run, has_a_gpu):
-    worlds = []
-
-    def before(world):
-        if has_a_gpu:
-            world.route_to(world.add("gpu-c.internal", ("4",), "chat-small"), deployment="chat-small", limit=32)
-        world.up.clear()
-        worlds.append(world)
-
-    with pytest.raises(NotApplied, match="no sleeping copy of chat-small can answer yet"):
-        run("sleep_group", before)
-    assert not any("stop" in request for _, request in worlds[0].requests)
+def test_it_waits_until_a_sleeping_copy_can_answer(command, has_a_gpu):
+    chat = command("sleep_group", copies=1)
+    if has_a_gpu:
+        chat.has_a_copy()
+    answering = set(chat.world.up)
+    chat.world.up.clear()
+    chat.after[60] = lambda: chat.world.up.update(answering)
+    chat.run()
+    assert chat.waits >= 60 and "  wait: no sleeping copy of chat-small can answer yet" in chat.said
+    assert ("stop chat-small 4" in chat.requests) == has_a_gpu
 
 
-def test_it_is_not_done_when_a_router_is_lost_before_the_old_copy_stops(run):
-    def before(world):
-        world.route_to(world.add("gpu-c.internal", ("4",), "chat-small"), deployment="chat-small", limit=32)
-        ask = world.ask
+def test_it_gives_up_when_nothing_changes_for_longer_than_a_copy_may_take(command, company):
+    chat = command("sleep_group", copies=1)
+    chat.has_a_copy()
+    chat.world.up.clear()
+    with pytest.raises(NotApplied, match="no sleeping copy of chat-small can answer yet.*still serves"):
+        chat.run()
+    assert chat.requests == []
+    assert chat.waits * LOOK_EVERY_S == 60 * (
+        company.scaler.start_timeout_minutes + company.scaler.failed_after_minutes
+    )
 
-        def ask_and_lose_a_router(user, address, request):
-            answer = ask(user, address, request)
-            if len(world.requests) == 2:  # both routes are written
-                world.silent.add("router-2.internal")
-            return answer
 
-        world.ask = ask_and_lose_a_router
-
+def test_the_old_copy_stays_while_a_router_does_not_answer(command):
+    chat = command("sleep_group", copies=1)
+    chat.has_a_copy()
+    chat.after[1] = lambda: chat.world.silent.add("router-2.internal")  # both have the new route by then
     with pytest.raises(NotApplied, match="a router does not answer, so the old copies stay"):
-        run("sleep_group", before)
+        chat.run()
+    assert not any(request.startswith("stop") for request in chat.requests)
+
+
+def test_a_router_that_ignores_the_new_route_ends_it_with_the_reason(command):
+    chat = command("dedicated", copies=1)
+    ask = chat.world.ask
+
+    def ask_a_router_that_ignores_its_files(user, address, request):
+        before = dict(chat.world.routes["router-2.internal"])
+        answer = ask(user, address, request)
+        chat.world.routes["router-2.internal"] = before
+        return answer
+
+    chat.world.ask = ask_a_router_that_ignores_its_files
+    with pytest.raises(NotApplied, match="no effect after 12 tries: route: http://gpu-d.internal:9040"):
+        chat.run()
+    assert len([line for line in chat.said if "route: " in line]) == 1
+
+
+def test_it_is_not_done_while_a_new_copy_does_not_answer(command):
+    chat = command("dedicated", copies=1)
+    chat.has_a_copy(age_minutes=20)
+    new = chat.world.add("gpu-d.internal", ("4",), "chat-small", age_minutes=20)
+    chat.world.silent.add(new)
+    chat.after[3] = lambda: chat.world.silent.clear()
+    chat.run()
+    assert "  wait: the copy on gpu-d, device 4, does not answer" in chat.said
+    assert chat.requests[-1] == "stop chat-small 4" and chat.said[-1] == "chat-small: done"
+
+
+def test_a_lost_machine_does_not_stop_the_others_from_changing(command):
+    chat = command("dedicated", copies=1)
+    chat.world.silent.add("gpu-c.internal")  # it could run the copy too
+    chat.run()
+    assert chat.requests[0] == "start chat-small 4" and chat.said[-1] == "chat-small: done"
 
 
 def _full(world):
@@ -84,31 +148,32 @@ def _old_files(world):
 
 
 @pytest.mark.parametrize(
-    "options, message",
+    "before, options, message",
     [
-        ({"confirm": False}, "nothing changed"),
-        ({"before": _full}, "no room for 1 more x A100-80GB. Nothing changed"),
-        ({"before": _old_files}, "nothing changed. gpu-c.internal.*not up to date: devices"),
-        ({"before": lambda world: world.silent.update(world.routes)}, "nothing changed"),
-        ({"name": "docs-search"}, "no `copies` in its record"),
+        (None, {"confirm": False}, "nothing changed"),
+        (_full, {}, "no room for 1 more x A100-80GB. Nothing changed"),
+        (_old_files, {}, "nothing changed. gpu-c.internal.*not up to date: devices"),
+        (lambda world: world.silent.add("router-1.internal"), {}, "nothing changed. router-1.internal: .*no answer"),
+        (None, {"name": "docs-search"}, "no `copies` in its record"),
+        (None, {"name": "chat-smal"}, "no record has the name chat-smal"),
     ],
 )
-def test_when_it_cannot_reach_its_goal_it_changes_nothing(run, company, options, message):
-    seen = []
-    before = options.pop("before", lambda world: None)
+def test_when_it_cannot_reach_its_goal_it_changes_nothing(command, before, options, message):
+    chat = command("dedicated")
+    if before:
+        before(chat.world)
     with pytest.raises(NotApplied, match=message):
-        run("dedicated", lambda world: (before(world), seen.append(world)), **options)
-    assert seen[0].requests == []
+        chat.run(**options)
+    assert chat.requests == []
 
 
-def test_a_new_copy_that_does_not_start_is_removed_and_reported(run):
-    worlds = []
+def test_a_new_copy_that_does_not_start_is_removed_and_reported(command):
+    chat = command("dedicated")
 
-    def before(world):
-        worlds.append(world)
-        add = world.add
-        world.add = lambda *args, **options: add(*args, **options | {"state": "exited"})
+    def crash():
+        chat.world.copies["gpu-d.internal"][0]["state"] = "stopped"
 
+    chat.after[1] = crash
     with pytest.raises(NotApplied, match="new copy on gpu-d did not get ready(.|\n)*its last words"):
-        run("dedicated", before)
-    assert [request for _, request in worlds[0].requests] == ["start chat-small 4", "stop chat-small 4"]
+        chat.run()
+    assert chat.requests == ["start chat-small 4", "stop chat-small 4"]

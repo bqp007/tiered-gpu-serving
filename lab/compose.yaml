@@ -15,7 +15,7 @@ x-machine: &machine
   networks: [fleet]
 
 x-router: &router
-  image: ${TRAEFIK_IMAGE:-traefik:v3.8.3}
+  image: traefik:v3.8.3
   restart: unless-stopped
   depends_on: {setup: {condition: service_completed_successfully}}
 
@@ -97,15 +97,15 @@ services:
   prometheus:
     image: prom/prometheus:v3.17.0
     volumes: [./prometheus.yaml:/etc/prometheus/prometheus.yml:ro]
-    ports: ["${PROMETHEUS_PORT:-9090}:9090"]
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
     networks: [fleet]
   grafana:
-    image: ${GRAFANA_IMAGE:-grafana/grafana:latest}
+    image: grafana/grafana:13.4.1
     environment: {GF_SECURITY_ADMIN_PASSWORD: lab, GF_ANALYTICS_REPORTING_ENABLED: "false"}
     volumes:
       - ./grafana:/etc/grafana/provisioning:ro
       - ../machines/monitoring/dashboard.json:/dashboards/dashboard.json:ro
-    ports: ["${GRAFANA_PORT:-3000}:3000"]
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
     networks: [fleet]
 
   client:

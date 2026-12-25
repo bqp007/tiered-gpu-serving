@@ -53,7 +53,7 @@ def _sleep_test(d: Deployment, traffic: Traffic, rule: Placement, load: float) -
         _known("Shares a GPU with other teams", d.needs_isolation, "needs_isolation", lambda v: not v),
         _one_gpu(d),
     ]
-    idle_question, peak_question = "Idle at least half the time", "One copy serves the peak"
+    idle_question, peak_question = f"Idle at least {rule.idle_share:.0%} of the time", "One copy serves the peak"
     if d.new:
         answers += [Answer(q, True, "new deployment, no history") for q in (idle_question, peak_question)]
     elif not traffic.known_minutes:

@@ -2,27 +2,27 @@
 
     python pause.py OUT
 
-Run it again before you change the vLLM version. It writes OUT/pause.json and the texts of the answers.
+Run it again before you change the vLLM version. It writes OUT/pause.json and the texts of the answers. Its vLLM servers
+end with its container.
 """
 
+from __future__ import annotations
+
+import argparse
 import asyncio
 import json
-import os
-import random
-import subprocess
-import sys
 import time
 from pathlib import Path
 
 import aiohttp
+from common import MODELS, Vllm, gpu_gb, save, session, vllm_version
 
-OUT = Path(sys.argv[1])
 TOPICS = "the sea|a railway station|bread|winter|an old clock|a city map|rain|chess|coffee|bridges".split("|")
 CHAT = ("--max-model-len", "8192", "--max-num-seqs")
-MODELS = {  # name: repository, port, KV cache in GB, share of the GPU, flags
-    "chat-4b": ("Qwen/Qwen3-4B-Instruct-2507", 8001, 4, 0.55, (*CHAT, "64")),
-    "chat-2b": ("Qwen/Qwen3.5-2B", 8002, 3, 0.4, (*CHAT, "4")),
-    "embedding": ("Qwen/Qwen3-Embedding-0.6B", 8003, 1, 0.15, ("--runner", "pooling", "--max-model-len", "4096")),
+SERVERS = {  # port, KV cache in GB, share of a GPU with 24 GB, flags
+    "chat-4b": (8001, 4, 0.55, (*CHAT, "64")),
+    "chat-2b": (8002, 3, 0.4, (*CHAT, "4")),
+    "embedding": (8003, 1, 0.15, MODELS["embedding"].flags),
 }
 CITY = {
     "type": "object",
@@ -37,59 +37,19 @@ CITIES = {
     "additionalProperties": False,
 }
 FORMAT = {"type": "json_schema", "json_schema": {"name": "cities", "schema": CITIES}}
-result: dict = {"cases": {}}
 
 
-def save(where: dict, name: str, value: object) -> None:
-    where[name] = value
-    (OUT / "pause.json").write_text(json.dumps(result, indent=1))
-    print(time.strftime("[%H:%M:%S]"), name, json.dumps(value)[:700], flush=True)
+class Server(Vllm):
+    def __init__(self, s: aiohttp.ClientSession, out: Path, name: str):
+        port, kv_gb, share, flags = SERVERS[name]
+        memory = ("--gpu-memory-utilization", str(share), "--kv-cache-memory-bytes", str(int(kv_gb * 1e9)))
+        super().__init__(s, out, name, MODELS[name].repo, port, *memory, *flags)
 
-
-def gpu_gb() -> float:
-    query = ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"]
-    return round(float(subprocess.run(query, capture_output=True, text=True, check=True).stdout.split()[0]) / 1024, 2)
-
-
-class Server:
-    def __init__(self, session: aiohttp.ClientSession, name: str):
-        self.name, self.session = name, session
-        self.repo, port, self.kv_gb, self.share, self.flags = MODELS[name]
-        self.url, self.port = f"http://127.0.0.1:{port}", str(port)
-
-    async def start(self) -> None:
-        command = [
-            "vllm", "serve", self.repo, "--served-model-name", self.name, "--host", "127.0.0.1", "--port", self.port,
-            "--enable-sleep-mode", "--gpu-memory-utilization", str(self.share),
-            "--kv-cache-memory-bytes", str(int(self.kv_gb * 1e9)), *self.flags,
-        ]  # fmt: skip
-        with open(OUT / f"{self.name}.log", "w") as log:
-            env = os.environ | {"VLLM_SERVER_DEV_MODE": "1"}
-            process = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT)
-        while not await self.healthy():
-            if process.poll() is not None:
-                raise RuntimeError((OUT / f"{self.name}.log").read_text()[-3000:])
-            await asyncio.sleep(0.5)
-
-    async def healthy(self) -> bool:
-        try:
-            async with self.session.get(f"{self.url}/health") as answer:
-                return answer.status == 200
-        except aiohttp.ClientError:
-            return False
-
-    async def _change(self, path: str) -> float:
-        """Its seconds."""
-        began = time.perf_counter()
-        async with self.session.post(self.url + path) as answer:
-            answer.raise_for_status()
-        return round(time.perf_counter() - began, 3)
-
-    async def sleep(self, mode: str = "keep") -> dict:
-        return {"sleep_s": await self._change(f"/sleep?level=1&mode={mode}"), "gpu_gb": gpu_gb()}
+    async def sleep(self) -> dict:
+        return {"sleep_s": await self.post("/sleep?level=1&mode=keep"), "gpu_gb": round(gpu_gb("used"), 2)}
 
     async def wake(self) -> dict:
-        return {"wake_s": await self._change("/wake_up")}
+        return {"wake_s": await self.post("/wake_up")}
 
     async def write(self, prompt: str, tokens: int = 300, **options: object) -> dict:
         """One streamed answer, with the time of each part."""
@@ -133,7 +93,7 @@ def seconds(answers: list[dict]) -> float:
     return max(answer["at"][-1] - answer["at"][0] for answer in answers)
 
 
-async def chat(server: Server) -> None:
+async def chat(server: Server, out: Path, cases: dict) -> None:
     async def paused(tasks: list[asyncio.Task], after: float, hold: float, times: int = 1) -> tuple[list, dict]:
         pauses = []
         for _ in range(times):
@@ -144,7 +104,8 @@ async def chat(server: Server) -> None:
         return await asyncio.gather(*tasks), {"pauses": pauses}
 
     def case(what: str, value: dict) -> None:
-        save(result["cases"], f"{server.name}: {what}", value)
+        cases[f"{server.name}: {what}"] = value
+        save(out, "pause", "cases", cases)
 
     first = await asyncio.gather(*server.stories(8))
     second = await asyncio.gather(*server.stories(8))
@@ -155,7 +116,7 @@ async def chat(server: Server) -> None:
         {"first": a["text"], "again": b["text"], "paused": c["text"]}
         for a, b, c in zip(first, second, third, strict=True)
     ]
-    (OUT / f"pause-texts-{server.name}.json").write_text(json.dumps(texts, indent=1))
+    (out / f"pause-texts-{server.name}.json").write_text(json.dumps(texts, indent=1))
 
     alone, again = await asyncio.gather(*server.stories(1)), await asyncio.gather(*server.stories(1))
     case("1 answer, no pause, run twice", compared(alone, again))
@@ -181,7 +142,7 @@ async def chat(server: Server) -> None:
     case("a client leaves and one arrives in the pause", seen([*await asyncio.gather(*writing[1:]), await late]) | how)
 
 
-async def embeddings(server: Server) -> None:
+async def embeddings(server: Server) -> dict:
     async def embed(i: int) -> list[float]:
         body = {"model": server.name, "input": f"{TOPICS[i % 10]} {i} " * 300}
         async with server.session.post(f"{server.url}/v1/embeddings", json=body) as answer:
@@ -197,10 +158,10 @@ async def embeddings(server: Server) -> None:
     pause |= await server.wake()
     after = await asyncio.gather(*tasks)
     largest = max(abs(x - y) for a, b in zip(before, after, strict=True) for x, y in zip(a, b, strict=True))
-    save(result, "embedding", {"requests": 200, "done_before_pause": done, "largest_difference": largest} | pause)
+    return {"requests": 200, "done_before_pause": done, "largest_difference": largest} | pause
 
 
-async def turns(one: Server, two: Server) -> None:
+async def turns(one: Server, two: Server) -> dict:
     """Two busy models take turns on the GPU, three each."""
     await one.wake()
     writing = {one.name: one.stories(4, 600)}
@@ -220,26 +181,29 @@ async def turns(one: Server, two: Server) -> None:
         await server.sleep()
         if next_one:
             await next_one.wake()
-    save(result, "turns", {"turns": log} | found)
+    return {"turns": log} | found
 
 
-async def main() -> None:
-    OUT.mkdir(parents=True, exist_ok=True)
-    random.seed(1)
-    version = subprocess.run(["vllm", "--version"], capture_output=True, text=True).stdout.strip().split("\n")[-1]
-    save(result, "vllm", version)
-    timeout, connector = aiohttp.ClientTimeout(total=300), aiohttp.TCPConnector(limit=0)
-    async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
-        one, two, embedder = (Server(session, name) for name in MODELS)
-        for server in (one, two):
-            await server.start()
-            await chat(server)
+async def main(out: Path) -> None:
+    save(out, "pause", "vllm", vllm_version())
+    chats, cases = [], {}
+    async with session() as s:
+        for name in ("chat-4b", "chat-2b"):
+            server = Server(s, out, name)
+            await server.until_healthy()
+            await chat(server, out, cases)
             await server.sleep()
-        await embedder.start()
-        await embeddings(embedder)
+            chats.append(server)
+        embedder = Server(s, out, "embedding")
+        await embedder.until_healthy()
+        save(out, "pause", "embedding", await embeddings(embedder))
         await embedder.sleep()
-        await turns(one, two)
+        save(out, "pause", "turns", await turns(*chats))
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("out", type=Path)
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    asyncio.run(main(args.out))

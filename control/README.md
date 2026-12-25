@@ -49,6 +49,8 @@ ssh-keyscan gpu-a.internal gpu-b.internal gpu-c.internal gpu-d.internal \
 docker compose -f control/compose.yaml run --build --rm scaler check --connections
 ```
 
+Run `tgs apply` in the same way, because the key is in this container only.
+
 The check prints one line per connection and names what is missing. The lines about Prometheus may say `FAILED` for a good
 reason: a deployment that does not run yet has no metrics, and the GPU queries need NVIDIA's DCGM exporter, which only
 the report uses.
@@ -59,13 +61,14 @@ the report uses.
 2. Run `tgs apply`. It shows the change, asks, and works step by step until what runs matches the record:
 
    ```
-   $ tgs apply chat-small
+   $ docker compose -f control/compose.yaml run --rm scaler apply chat-small
    chat-small, tier dedicated
      copies of its own now:   none
      copies of its own after: 1 on A100-80GB
      sleeps in:               small-2, small-1
    Go on? [y/N] y
      start a copy on gpu-d, device 4
+     wait: the copy on gpu-d, device 4, is not ready yet
      route: http://gpu-d.internal:9040
    chat-small: done
    ```
@@ -76,10 +79,16 @@ the same way, after `tgs files` and a copy of the changed folders.
 | What happens | What is true then |
 | --- | --- |
 | No free device for the new copy | `no room`. Nothing changed |
-| The files on a machine are older than the settings | Nothing changed. The message names the machine |
+| A router does not answer, or the files on a machine are older than the settings | Nothing changed. The message names the machine |
+| A GPU machine does not answer | The new copy starts on another one. A copy on the lost machine counts as failed after three minutes |
 | The new copy does not get ready | It is stopped, its last log lines are shown, and the old copies serve |
-| No sleeping copy can answer yet | The last copy of its own keeps serving, and the message says so |
-| The command is interrupted, or a machine does not answer | Every copy in the route still serves. Run the command again: it goes on from what runs |
+| No sleeping copy can answer yet | The command waits, and the last copy of its own keeps serving |
+| A step has no effect for a minute, or nothing changes for longer than a copy may take to start | The command ends and names what it waited for |
+| The command ends early | Every copy in the route still serves. Run it again: it goes on from what runs |
+
+With `copies: auto`, only the scaler changes the number of copies between the limits. So a deployment that moves to a
+sleep group keeps one GPU of its own, until the scaler knows that it is quiet enough to share. With a number in
+`copies`, it gives back all of them at once.
 
 A deployment that leaves a sleep group keeps its sleeping copies there. They answer when its other copies are full or
 lost, and a change back takes seconds. They hold system RAM. To remove them, keep this order, so that no route leads to
@@ -103,10 +112,10 @@ record, and only on the devices in `dedicated_gpus` and `warm_slices`.
 | --- | --- |
 | Add copies when the load is above 70% of what the running copies can serve | `scaler.add_at_load` |
 | Remove one copy when the load stays under 30% for 30 minutes. This share is at most half of the one above | `scaler.remove_below_load`, `remove_after_minutes` |
-| Never go below the floor. The scaler computes it each week from the last 14 days: at least one copy, two on different machines when no outage is accepted, enough for the lowest hour, and enough spare capacity for the fastest rise during one copy start | `placement.history_days` |
+| Never go below the floor. The scaler computes it from the last 14 days, each week and when the record or this rule changes: at least one copy, two on different machines when no outage is accepted, enough for the lowest hour, and enough spare capacity for the fastest rise during one copy start | `placement.history_days` |
 | Never go above the ceiling: the copies for the forecast peak | `forecast_peak_rps` in the record |
-| Lend one GPU to a deployment of a sleep group that had requests in progress for more than half of the last 30 minutes, if one is free beyond the headroom. Take it back when that ends | `copies: auto` in the record, `placement.idle_share` |
-| Keep GPUs free so that the floors survive the failure of any one machine | `scaler.headroom_scope` |
+| Lend one GPU to a deployment of a sleep group that had requests in progress for more than half of the last 30 minutes, if one is free beyond the headroom (the next row). Take it back when the metrics show that this has ended | `copies: auto` in the record, `placement.idle_share` |
+| Headroom: keep GPUs free so that the floors survive the failure of any one machine | `scaler.headroom_scope` |
 | Give free GPUs in priority order; never stop a running copy for another deployment | `priority` in the record |
 | Pass requests above the limit of the copies to a sleeping copy, or refuse them with 429 when there is none | `capacity.concurrent` in the record |
 | Replace copies of an old version one at a time. During that time, the deployment has one copy more, or two when no outage is accepted | The record, and its compose file |
@@ -119,10 +128,10 @@ A copy leaves the route first, finishes its requests, and is stopped then.
 tgs scaler replay --days 7
 ```
 
-The replay runs your own past traffic through the rules. It prints, per deployment, the copies held today and with the
-scaler, and the minutes over capacity. Traffic that jumps within one copy start gets a high floor, so the scaler saves
-little for it. The replay takes all GPUs that you give to `tgs` as free, so subtract those of deployments with a fixed
-number of copies.
+The replay runs your own past traffic through the rules. It prints, per deployment, the copies held today (`placed_on`
+in its record) and with the scaler, and the minutes over capacity. Traffic that jumps within one copy start gets a high
+floor, so the scaler saves little for it. The replay takes all GPUs that you give to `tgs` as free, so subtract those of
+deployments with a fixed number of copies.
 
 ### Go live
 
@@ -145,8 +154,8 @@ acting, and all copies keep serving. Run one scaler only.
 | A machine is down | After three minutes, takes its copies out of the route and starts the lost floors on the other machines, highest priority first. A copy that Traefik still reaches stays in the route |
 | A copy does not start on a GPU | Tries another GPU, and takes that one last for an hour. The log has the last lines of the copy |
 | No free GPU | Logs `no room` each minute with the deployment and the missing copies |
-| Prometheus is down | Removes no copy for low traffic, keeps the floors, still replaces failed copies |
-| One Traefik instance is down | Goes on with the other; the first gets the routes when it is back |
+| Prometheus is down, or has a gap | Removes no copy for low traffic and takes back no lent GPU, keeps the floors, still replaces failed copies |
+| One Traefik instance is down | Goes on with the other; the first gets the routes when it is back. Until then, copies that left the route keep running, because the first may still send to them |
 | No GPU machine or no Traefik answers, or a settings file is wrong | Does nothing, and logs why |
 | The scaler restarts | Goes on from what runs, and computes the floors again. Until Prometheus answers, a floor is one copy, or two when no outage is accepted |
 

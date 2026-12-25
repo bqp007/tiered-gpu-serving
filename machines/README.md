@@ -35,14 +35,14 @@ A team that uses only sleep groups needs neither `tgs-machine` nor the SSH key.
 
    A sleeping model wakes at this speed. Set the result as `placement.copy_gb_per_s`: the weekly report uses it to judge
    whether a model can share. From 20 GB/s on, a wake takes about as long as in our [results](../benchmarks/README.md).
-   In a simulation, 10 GB/s gave about six times as many refused requests while one of two GPUs was lost.
 
 3. Run `tgs files` on the control machine. It writes one folder for each machine to `out/machines/`. Copy the folder of
-   this machine to `/etc/tiered-gpu-serving`, owned by root. With a tool that also deletes old files, keep the two
-   kinds of files that are made on the machine:
+   this machine to `/etc/tiered-gpu-serving`. All files there must belong to root: who can change them can start any
+   container. With a tool that also deletes old files, keep the two kinds of files that are made on the machine:
 
    ```sh
-   rsync -a --delete --exclude .env --exclude '*.copies.yaml' out/machines/<machine>/ root@<machine>:/etc/tiered-gpu-serving/
+   rsync -a --no-owner --no-group --delete --exclude .env --exclude '*.copies.yaml' \
+       out/machines/<machine>/ root@<machine>:/etc/tiered-gpu-serving/
    ```
 
    A folder has, as needed:

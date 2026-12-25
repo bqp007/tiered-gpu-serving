@@ -17,7 +17,7 @@ providers:
     watch: true
 
 api:
-  insecure: true  # port 8080, read by the scaler; open it to the scaler's machine only
+  insecure: true  # port 8080, read by the scaler; open it to the control machine and Prometheus only
 
 metrics:
   prometheus:

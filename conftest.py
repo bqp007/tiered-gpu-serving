@@ -22,22 +22,31 @@ def deployments(company):
 
 
 class FakePrometheus(BaseHTTPRequestHandler):
-    """2 RPS for each example deployment, all the time, and one GPU per machine."""
+    """2 RPS for each deployment that it knows, all the time, and one GPU per machine. It may ask for a token."""
+
+    deployments = ("chat-large", "chat-small", "search-rerank", "docs-search")
+    machines = ("gpu-a", "gpu-b", "gpu-c", "gpu-d", "somebody-elses-machine")
+    token = None
 
     def do_GET(self):
+        if self.token and self.headers["Authorization"] != f"Bearer {self.token}":
+            self.send_response(401)
+            self.end_headers()
+            return
         url = urlparse(self.path)
         asked = {key: values[0] for key, values in parse_qs(url.query).items()}
-        names = ("chat-large", "chat-small", "search-rerank", "docs-search")
         status, result = 200, []
         if url.path == "/api/v1/query_range":
             start, end, step = (float(asked[key]) for key in ("start", "end", "step"))
             points = round((end - start) / step) + 1
             values = [[start + i * step, "2"] for i in range(points)]
-            result = [{"metric": {"model_name": name}, "values": values} for name in names]
+            result = [{"metric": {"model_name": name}, "values": values} for name in self.deployments]
             status = 200 if points <= 11_000 else 422  # Prometheus' limit
         else:
             value = "0.25" if "GPU_UTIL" in asked["query"] else "12"
-            labels = [{"Hostname": host, "gpu": "0"} for host in ("gpu-c", "somebody-elses-machine")]
+            labels = [{"model_name": name} for name in self.deployments]
+            if "Hostname" in asked["query"]:
+                labels = [{"Hostname": host, "gpu": "0"} for host in self.machines]
             result = [{"metric": metric, "value": [0, value]} for metric in labels]
         self.send_response(status)
         self.end_headers()
@@ -48,8 +57,14 @@ class FakePrometheus(BaseHTTPRequestHandler):
 
 
 @pytest.fixture
-def prometheus_url():
-    server = HTTPServer(("127.0.0.1", 0), FakePrometheus)
+def prometheus():
+    """The class of its answers. `url` is where it runs."""
+
+    class Answers(FakePrometheus):
+        url: str
+
+    server = HTTPServer(("127.0.0.1", 0), Answers)
+    Answers.url = f"http://127.0.0.1:{server.server_port}"
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{server.server_port}"
+    yield Answers
     server.shutdown()

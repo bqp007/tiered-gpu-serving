@@ -1,5 +1,6 @@
 """The scaler's minute with pretend machines, copies, Traefik and Prometheus."""
 
+import math
 import shutil
 from datetime import UTC, datetime, timedelta
 
@@ -7,7 +8,7 @@ import pytest
 from conftest import EXAMPLES
 from world import World
 
-from tgs.fleet import Observer
+from tgs.observer import Observer
 from tgs.prometheus import PrometheusError
 from tgs.scaler import Scaler
 from tgs.traffic import Traffic
@@ -21,15 +22,21 @@ class Metrics:
     def __init__(self):
         self.silent = False
         self.past_rps = 6.0
-        self.busy = {"chat-small": 0}  # minutes with a request in the last 30
+        self.busy = {"chat-small": 0}  # of the last 31 minutes, those with a request; None: all are unknown
+        self.days_asked = []
 
     def __call__(self, company, names, start, end):
         if self.silent:
             raise PrometheusError("no answer")
         if end - start > timedelta(days=1):
+            self.days_asked.append((end - start).days)
             return {name: Traffic([self.past_rps] * 60, [0.0] * 60) for name in names}
-        minutes = {name: self.busy.get(name, 30) for name in names}
-        return {n: Traffic([6.0] * 30, [1.0] * m + [0.0] * (30 - m)) for n, m in minutes.items()}
+        minutes = {name: self.busy.get(name, 31) for name in names}
+        unknown = Traffic([math.nan] * 31, [math.nan] * 31)
+        return {
+            name: unknown if busy is None else Traffic([6.0] * 31, [1.0] * busy + [0.0] * (31 - busy))
+            for name, busy in minutes.items()
+        }
 
 
 @pytest.fixture
@@ -65,12 +72,6 @@ def edit(scaler, tmp_path):
 def acting(scaler, edit):
     edit("company", "mode: dry_run", "mode: act")
     return scaler
-
-
-@pytest.fixture
-def observe(world, company, deployments):
-    observer = Observer(world.ask, world.get)
-    return lambda: observer.fleet(company, deployments, NOW)
 
 
 def test_dry_run_logs_the_actions_once_and_takes_none(scaler, world):
@@ -116,83 +117,6 @@ def test_the_route_goes_to_both_traefiks_even_when_one_is_down(acting, world):
     assert len(world.routes["router-2.internal"]["chat-large"][0]) == 2
 
 
-def test_the_observer_reads_copies_requests_and_free_devices(observe, world):
-    ready = world.add("gpu-a.internal", ("0", "1"))
-    new = world.add("gpu-b.internal", age_minutes=2)
-    world.add("gpu-b.internal", ("3",), state="stopped")
-    world.route_to(ready)
-    world.silent.add(new)
-    world.add("gpu-c.internal", ("6:1",), "chat-small")
-    world.busy = {"gpu-b.internal": ["2"], "gpu-d.internal": ["4"]}
-    fleet = observe()
-    seen = [(c.devices[0], c.state, c.in_progress) for c in fleet.copies]
-    assert seen == [("0", "ready", 3), ("0", "starting", None), ("3", "failed", 3), ("6:1", "ready", 3)]
-    assert fleet.free == {
-        ("gpu-a", "H100-80GB"): ("2", "3"),
-        ("gpu-b", "H100-80GB"): ("1",),
-        ("gpu-c", "A100-80GB"): ("4", "5"),
-        ("gpu-c", "A100-80GB 1g.10gb"): ("6:0",),
-        ("gpu-c", "A100-80GB 2g.20gb"): (),
-        ("gpu-c", "A100-80GB 3g.40gb"): ("6:2",),
-        ("gpu-d", "A100-80GB"): (),
-    }
-    assert fleet.doubtful == {("gpu-b", "3")}
-    assert fleet.routes[0]["chat-large"].urls == {ready} and fleet.routes[0]["chat-large"].limit == 24
-    assert fleet.sleeping == {"search-rerank", "chat-small"}
-
-
-def test_a_copy_and_a_machine_fail_only_after_three_minutes_without_an_answer(world, company, deployments):
-    silent, other = world.add("gpu-a.internal"), world.add("gpu-a.internal", ("1",))
-    world.route_to(silent, other)
-    world.silent |= {silent, "gpu-b.internal"}
-    world.up |= {other}
-    observer = Observer(world.ask, world.get)
-    seen = [observer.fleet(company, deployments, NOW + timedelta(minutes=m)) for m in (0, 2, 3)]
-    assert other in seen[-1].reached and silent not in seen[-1].reached
-    assert [fleet.copies[0].state for fleet in seen] == ["ready", "ready", "failed"]
-    assert [bool(fleet.unsure) for fleet in seen] == [True, True, False]
-    assert seen[-1].failed == {"gpu-b"}
-
-
-@pytest.mark.parametrize(
-    "age_minutes, routed, silent_minutes, state",
-    [
-        (2, False, 4, "starting"),  # it still starts
-        (20, False, 4, "failed"),  # it never got ready
-        (2, True, 4, "failed"),  # it was ready before: no patience
-        (60, True, 2, "ready"),
-    ],
-)
-def test_how_long_a_silent_copy_is_waited_for(world, company, deployments, age_minutes, routed, silent_minutes, state):
-    url = world.add("gpu-a.internal", age_minutes=age_minutes)
-    world.route_to(*([url] if routed else []))
-    observer = Observer(world.ask, world.get)
-    # One good answer in between: the time starts again.
-    for minute, silence in [(-9, {url}), (-1, set()), (0, {url}), (silent_minutes, {url})]:
-        world.silent = silence
-        fleet = observer.fleet(company, deployments, NOW + timedelta(minutes=minute))
-    assert fleet.copies[0].state == state
-
-
-def test_a_new_copy_that_never_serves_its_own_model_fails_and_frees_its_device(world, company, deployments):
-    url = world.add("gpu-a.internal", age_minutes=20)
-    world.routes["router-1.internal"]["another-model"] = ([url], 24)  # its route still names the reused port
-    world.answers_as = "another-model"
-    observer = Observer(world.ask, world.get)
-    observer.fleet(company, deployments, NOW)
-    later = observer.fleet(company, deployments, NOW + timedelta(minutes=3))
-    assert later.copies[0].state == "failed" and later.doubtful == {("gpu-a", "0")}
-
-
-def test_a_copy_that_only_traefik_reaches_is_not_failed(world, company, deployments):
-    url = world.add("gpu-a.internal")
-    world.route_to(url)
-    world.silent, world.up = {url}, {url}
-    observer = Observer(world.ask, world.get)
-    states = [observer.fleet(company, deployments, NOW + timedelta(minutes=m)).copies[0].state for m in range(5)]
-    assert states == ["ready"] * 5
-
-
 @pytest.mark.parametrize("silent", [{f"gpu-{m}.internal" for m in "abcd"}, {"router-1.internal", "router-2.internal"}])
 def test_when_no_machine_or_no_traefik_answers_the_scaler_does_nothing(acting, world, silent):
     world.silent = silent
@@ -234,6 +158,27 @@ def test_floors_stay_when_their_weekly_refresh_fails_and_change_with_the_record(
     assert len(scaler.round(later)["actions"]) == 4  # floor 9: as many starts as one minute allows
 
 
+def test_floors_are_measured_again_when_their_rule_changes(scaler, metrics, edit):
+    scaler.round(NOW)
+    edit("company", "headroom_scope: no-outage", "headroom_scope: no-outage\n  add_at_load: 0.6")
+    edit("company", "scaler:", "placement: {history_days: 7}\nscaler:")
+    scaler.round(NOW)
+    scaler.round(NOW)
+    assert metrics.days_asked == [14, 7]
+
+
+def test_a_shortage_is_logged_each_minute_and_its_end_once(acting, world):
+    world.route_to(world.add("gpu-a.internal"), world.add("gpu-b.internal"))
+    assert acting.round(NOW) and acting.round(NOW) is None  # nothing new
+    lost = world.copies["gpu-b.internal"].pop()
+    world.busy = {"gpu-a.internal": ["1", "2", "3"], "gpu-b.internal": ["0", "1", "2", "3"]}
+    acting.round(NOW)
+    assert [acting.round(NOW)["no room"] for _ in range(2)] == [{"chat-large": 1}] * 2
+    world.copies["gpu-b.internal"].append(lost)
+    world.busy = {}
+    assert acting.round(NOW)["actions"] == [] and acting.round(NOW) is None
+
+
 def test_a_fixed_number_of_copies_is_kept_without_metrics(acting, world, metrics, edit):
     edit("deployments", "copies: auto                # follows", "copies: 3  # follows")
     metrics.silent = True
@@ -255,4 +200,5 @@ def test_a_sleeping_deployment_gets_a_device_for_as_long_as_it_is_too_busy_to_sh
     world.in_progress = 0
     assert after(15) == []
     assert after(16) == ["start chat-small 4"] + ["route chat-small 32 http://gpu-d.internal:9040"] * 2
+    assert after(None) == []  # without metrics, nobody knows that it is quiet
     assert after(15) == ["route chat-small 32"] * 2 + ["stop chat-small 4"]

@@ -4,8 +4,8 @@
 An answer has 20 parts over `hold_s` seconds. As in vLLM, `--max-num-seqs` requests run and the others wait.
 Changes of state go to FAKE_VLLM_DIR/events.log. Files in that folder cause a fault on purpose:
 <name>.fail_wake, <name>.hang_sleep, <name>.misread_sleep (one sleep works and is reported as failed), <name>.frozen (no
-request makes progress), and broken-<gpu>, on which no copy starts. A model with "broken" in its name never starts. Its engine is a process of its own,
-<name>.engine has its number: when it ends, the server ends too.
+request makes progress), and broken-<gpu>, on which no copy starts. A model with "broken" in its name never starts.
+Its engine is a process of its own, <name>.engine has its number: when it ends, the server ends too.
 """
 
 import itertools
@@ -85,6 +85,18 @@ def metrics() -> str:
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+
+    def handle_one_request(self) -> None:
+        self.idle_from = time.monotonic()
+        super().handle_one_request()
+
+    def parse_request(self) -> bool:
+        """vLLM closes a connection that is idle for 5 s. In the worst case the next request is on its way at that
+        moment and gets no answer. Here this always happens."""
+        if time.monotonic() - self.idle_from > 5:
+            self.close_connection = True
+            return False
+        return super().parse_request()
 
     def answer(self, status: int, body: dict | str) -> None:
         data = (body if isinstance(body, str) else json.dumps(body)).encode()

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tgs.files import helper_settings
+from tgs.files import machine_settings, version
 
 SCRIPT = Path(__file__).parent.parent / "tgs-machine"
 DEVICES = {"0": 9000, "1": 9010, "2": 9020, "3": 9030, "5:1": 9051}
@@ -47,7 +47,7 @@ def machine(tmp_path):
 
 def test_a_copy_is_named_after_its_first_device(machine):
     done, calls = machine("start chat 3,1")
-    compose = ["docker", "compose", "-p", "tgs-chat-3", "-f", "chat.yaml"]
+    compose = ["docker", "compose", "-p", "tgs-chat_3", "-f", "chat.yaml"]
     assert done.returncode == 0, done.stderr
     command, variables = calls[-1]
     version = variables.pop("TGS_VERSION")
@@ -62,7 +62,7 @@ def test_a_copy_is_named_after_its_first_device(machine):
     # Compose reads the file here too, so every variable has a value.
     assert calls[1] == [[*compose, *calls[1][0][6:]], variables | {"TGS_DEVICES": "3", "TGS_VERSION": version}]
     _, [*_, [command, variables]] = machine("start chat 5:1")  # a slice
-    assert command[3] == "tgs-chat-5-1" and (variables["TGS_DEVICES"], variables["TGS_PORT"]) == ("5:1", "9051")
+    assert command[3] == "tgs-chat_5-1" and (variables["TGS_DEVICES"], variables["TGS_PORT"]) == ("5:1", "9051")
 
 
 def test_list_shows_the_copies_of_tgs_and_every_gpu_in_use(machine, tmp_path):
@@ -104,9 +104,8 @@ def test_a_request_that_machine_json_does_not_cover_runs_nothing(machine, reques
 
 
 def test_config_shows_the_version_of_each_file(machine):
-    _, [*_, [_, variables]] = machine("start chat 0")
     done, _ = machine("config")
-    assert json.loads(done.stdout) == GPU_MACHINE | {"versions": {"chat": variables["TGS_VERSION"]}}
+    assert json.loads(done.stdout) == GPU_MACHINE | {"versions": {"chat": version("services: {}")}}
 
 
 def test_a_failed_command_gives_its_own_error_text(machine):
@@ -117,7 +116,7 @@ def test_a_failed_command_gives_its_own_error_text(machine):
 @pytest.fixture
 def router(machine, tmp_path, company, deployments):
     (tmp_path / "routes").mkdir()
-    route = helper_settings(company, deployments)["router-1.internal"]["routes"]["chat-large"]
+    route = machine_settings(company, deployments)["router-1.internal"]["routes"]["chat-large"]
     config = {"routes": {"chat-large": route}, "backends": ["gpu-a", "gpu-b"]}
     return lambda request: machine(request, config)[0]
 

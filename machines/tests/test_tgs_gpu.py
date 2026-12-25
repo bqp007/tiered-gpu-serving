@@ -24,6 +24,7 @@ ROOT = Path(__file__).parents[2]
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(shutil.which("go") is None, reason="needs Go")]
 
 A, B, C = MEMBERS = ("member-a", "member-b", "member-c")
+D = "member-d"  # joins in some tests
 MEMBER_GB = 35  # three members, 80 GB GPU: the room is 74 GB, so two are awake at most
 
 
@@ -117,6 +118,9 @@ class Group:
     def names(self, member: str) -> list[str]:
         return [e["event"] for e in self.events(member)]
 
+    def metrics(self) -> list[str]:
+        return urllib.request.urlopen(f"http://127.0.0.1:{self.port}/metrics").read().decode().splitlines()
+
     def kill(self, member: str) -> None:
         os.kill([e["pid"] for e in self.events(member) if e["event"] == "started"][-1], signal.SIGKILL)
 
@@ -202,6 +206,19 @@ def test_the_first_choice_passes_a_request_on_when_a_busy_member_would_pause(gro
     assert [h.result() for h in held] == [200, 200] and "asleep awake asleep" not in " ".join(group.names(C))
 
 
+def test_the_first_choice_passes_a_request_on_when_a_load_waits_for_a_busy_member(group, background):
+    group.write((*MEMBERS, D))  # two are awake at most
+    group.wait_ready(*MEMBERS, D)
+    held = [background(group.ask, m, 66, stream=True) for m in (A, B)]
+    time.sleep(0.5)
+    group.kill(C)
+    group.wait(lambda: not (group.ready(A) and group.ready(B)), 65)  # after a minute, one of them must let C in
+    status, took = group.timed(D, if_free=True)
+    assert status == 503 and took < 0.2
+    assert [h.result() for h in held] == [200, 200]
+    assert group.wait_ready(C).ask(C) == 200
+
+
 def test_a_request_without_room_is_refused_after_its_whole_wait(start, background):
     group = start(wait_s=1, FAKE_SLEEP_S="0.4").wait_ready()
     group.make_room_for_one()
@@ -251,6 +268,7 @@ def test_a_crash_is_refused_at_once_and_repairs_itself(group, background):
     with pytest.raises(ProcessLookupError):  # it would hold the GPU memory
         os.kill(engine, 0)
     assert group.wait_ready(A).ask(A) == 200
+    assert f"{A}: server ended: " in (group.folder / "log").read_text()
 
 
 def test_a_stream_whose_engine_dies_before_the_first_part_gets_502(group, background):
@@ -327,17 +345,26 @@ def test_a_sleep_that_vllm_misreads_costs_no_restart(group):
     assert [group.ask(C), group.ask(A)] == [200, 200] and group.names(A).count("started") == 1
 
 
+def test_a_sleep_after_a_quiet_time_costs_no_restart(group):
+    group.ask(A)
+    group.ask(B)
+    time.sleep(6)  # vLLM closes a connection that is idle for 5 s
+    assert [group.ask(C), group.ask(A)] == [200, 200] and group.names(A).count("started") == 1
+
+
 def test_members_load_side_by_side_as_far_as_they_fit(start):
     group = start(FAKE_START_S="3").wait_ready(A, B)
     assert group.ask(A) == 200 and not group.ready(C)  # A fits beside C, which loads
+    assert f'tgs_gpu_state{{model_name="{C}",state="loading"}} 1' in group.metrics()  # the scaler reads this word
     group.wait_ready()
     started = [group.events(m)[0]["at"] for m in MEMBERS]
     assert abs(started[0] - started[1]) < 1 and started[2] - started[0] > 3
     group.make_room_for_one()
     group.kill(A)
+    group.wait(lambda: f'tgs_gpu_state{{model_name="{A}",state="off"}} 1' in group.metrics())  # and this one
     group.wait(lambda: group.names(A).count("started") == 2)
     status, took = group.timed(B)
-    assert status == 503 and took < 0.3
+    assert status == 503 and took < 0.3 and not group.ready(B)
 
 
 def test_a_copy_with_the_gpu_to_itself_never_sleeps_and_needs_no_key(start, program, tmp_path):
@@ -363,13 +390,13 @@ def test_members_leave_change_and_join_while_the_others_go_on(group, background)
     held = background(group.ask, A, 5), background(group.ask, B, 5)
     time.sleep(0.3)
     old_key = group.keys[A]
-    group.write((B, C, "member-d"), b={"serving_flags": ("--max-model-len", "2048")})
+    group.write((B, C, D), b={"serving_flags": ("--max-model-len", "2048")})
     group.wait(lambda: not group.ready(A) and not group.ready(B))  # both have requests in progress
-    group.wait_ready(B, C, "member-d")
+    group.wait_ready(B, C, D)
     assert [h.result() for h in held] == [200, 200]
     assert group.ask(A, key=old_key) == 401
-    assert [group.ask(m) for m in (B, C, "member-d")] == [200] * 3
-    assert [group.names(m).count("started") for m in (A, B, C, "member-d")] == [1, 2, 1, 1]
+    assert [group.ask(m) for m in (B, C, D)] == [200] * 3
+    assert [group.names(m).count("started") for m in (*MEMBERS, D)] == [1, 2, 1, 1]
     log = (group.folder / "log").read_text()
     assert log.index(" ended: ") < log.rindex(f"{B}: ready")  # the old servers of A and B left no room before
 
@@ -403,7 +430,7 @@ def test_the_metrics_page_has_the_group_and_all_its_servers(group):
     group.kill(A)
     group.wait(lambda: not group.ready(A))
     group.wait_ready(A)
-    page = urllib.request.urlopen(f"http://127.0.0.1:{group.port}/metrics").read().decode().splitlines()
+    page = group.metrics()
     for m in MEMBERS:
         assert f'tgs_gpu_wait_seconds_count{{model_name="{m}"}} 1' in page
         assert f'vllm:num_requests_running{{engine="0",model_name="{m}"}} 0.0' in page

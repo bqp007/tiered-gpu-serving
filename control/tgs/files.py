@@ -10,7 +10,8 @@ from pathlib import Path
 
 import yaml
 
-from .settings import Company, Deployment, ManagedDeployment, managed, members_of, room_gb
+from . import routes
+from .settings import Company, Deployment, ManagedDeployment, device_kind, managed, members_of, room_gb
 
 FOLDER = "/etc/tiered-gpu-serving"  # on each machine
 SETTINGS = "/etc/tgs-gpu/tgs-gpu.json"  # where tgs-gpu reads its settings, in its container
@@ -38,7 +39,7 @@ def machine_files(
 ) -> dict[str, dict[str, str]]:
     """By the address of the machine: file and content."""
     files: dict[str, dict[str, str]] = defaultdict(dict)
-    for address, settings in helper_settings(company, deployments).items():
+    for address, settings in machine_settings(company, deployments).items():
         files[address]["machine.json"] = _json(settings)
         for name, file in settings.get("compose_files", {}).items():
             if not deployments[name].compose_file:
@@ -49,17 +50,19 @@ def machine_files(
         folder[f"sleep-groups/{name}/tgs-gpu.json"] = _json(_group_settings(company, name, deployments, keys))
     for instance in company.router.instances if company.router else ():
         for name, key in keys.items():
-            files[instance.address][f"routes/{name}.yaml"] = _yaml(_sleeping_route(company, deployments[name], key))
+            route = routes.to_sleeping_copies(company, deployments[name], key)
+            files[instance.address][f"routes/{name}.yaml"] = _yaml(route)
     return files
 
 
-def helper_settings(company: Company, deployments: dict[str, Deployment]) -> dict[str, dict]:
+def machine_settings(company: Company, deployments: dict[str, Deployment]) -> dict[str, dict]:
     """machine.json of each machine: all that tgs-machine may do there."""
     settings: dict[str, dict] = defaultdict(dict)
     own = managed(deployments)
     for machine in company.machines.values():
-        kinds = {*machine.devices.values()}  # of both tiers, so that a change of the tier needs no new file here
-        here = [d for d in own.values() if {d.gpu_type, f"{d.gpu_type} {d.slice}"} & kinds]
+        kinds = {*machine.devices.values()}
+        # Of both tiers, so that a change of the tier needs no new file here.
+        here = [d for d in own.values() if {device_kind(d.gpu_type), device_kind(d.gpu_type, d.slice)} & kinds]
         if here:
             settings[machine.address] |= {
                 "devices": {device: company.port(device) for device in machine.devices},
@@ -68,7 +71,7 @@ def helper_settings(company: Company, deployments: dict[str, Deployment]) -> dic
     for instance in company.router.instances if own else ():
         settings[instance.address] |= {
             "backends": sorted(machine.address for machine in company.machines.values() if machine.devices),
-            "routes": {name: _copies_route(company, d) for name, d in own.items()},
+            "routes": {name: routes.to_own_copies(company, d) for name, d in own.items()},
         }
     return settings
 
@@ -83,7 +86,7 @@ def version(compose_file: str) -> str:
 
 def copy_compose_file(company: Company, d: ManagedDeployment) -> str:
     """For each copy with devices of its own. tgs-machine sets the TGS_ variables."""
-    settings = {"room_mb": 0, "members": [_member(d, vllm_command(d))]}
+    settings = {"members": [_member(d, vllm_command(d)) | {"alone": True}]}
     service = _container(company, "${TGS_DEVICES}", "${TGS_PORT}") | {
         "labels": {f"tgs.{name}": f"${{TGS_{name.upper()}}}" for name in ("deployment", "version", "devices", "port")},
         "configs": [{"source": "settings", "target": SETTINGS}],
@@ -116,9 +119,8 @@ def _container(company: Company, devices: str, port: str) -> dict:
 
 
 def _group_settings(company: Company, name: str, deployments: dict[str, Deployment], keys: dict[str, str]) -> dict:
-    gpu_memory = company.gpu_types[company.machines[company.sleep_groups[name].machine].gpu_type].memory_gb
     members = [
-        _member(d, vllm_command(d, gpu_memory))
+        _member(d, vllm_command(d) + _sleep_flags(d, company.gpu_memory_gb(name)))
         | {"key": keys[d.name], "memory_mb": round(d.awake_memory_gb * 1000), "wait_s": d.accepted_wait_s}
         for d in members_of(name, deployments)
     ]
@@ -131,12 +133,9 @@ def _member(d: Deployment, command: list[str]) -> dict:
     return {"name": d.name, "command": command, "warm_up": warm_up}
 
 
-def vllm_command(d: Deployment, shared_gpu_memory_gb: float | None = None) -> list[str]:
+def vllm_command(d: Deployment) -> list[str]:
     """The server answers to the deployment's name, which its metrics show, and to the names that clients send today:
-    those in serving_flags, or else the model's.
-
-    In a sleep group, the size of the KV cache is given. Without it, vLLM derives the size from the free memory of the
-    whole GPU, which changes when another member wakes or goes to sleep during the load."""
+    those in serving_flags, or else the model's."""
     option = "--served-model-name"
     flags, names = [], [d.model]
     for flag in d.serving_flags:
@@ -146,95 +145,17 @@ def vllm_command(d: Deployment, shared_gpu_memory_gb: float | None = None) -> li
         end = next((i for i in range(start + 1, len(flags)) if flags[i].startswith("--")), len(flags))
         names = flags[start + 1 : end]
         del flags[start:end]
-    command = ["vllm", "serve", d.model, option, *dict.fromkeys([d.name, *names]), *flags]
-    if shared_gpu_memory_gb is None:
-        return command
+    return ["vllm", "serve", d.model, option, *dict.fromkeys([d.name, *names]), *flags]
+
+
+def _sleep_flags(d: Deployment, gpu_memory_gb: float) -> list[str]:
+    """In a sleep group, the size of the KV cache is given. Without it, vLLM derives the size from the free memory of
+    the whole GPU, which changes when another member wakes or goes to sleep during the load."""
     return [
-        *command, "--enable-sleep-mode",
-        "--gpu-memory-utilization", f"{d.awake_memory_gb / shared_gpu_memory_gb:.4f}",
+        "--enable-sleep-mode",
+        "--gpu-memory-utilization", f"{d.awake_memory_gb / gpu_memory_gb:.4f}",
         "--kv-cache-memory-bytes", str(round((d.awake_memory_gb - d.weights_gb) * 1e9)),
     ]  # fmt: skip
-
-
-# --- Routers ----------------------------------------------------------------
-# Only /v1/ passes: vLLM's sleep calls stay unreachable. Traefik watches `routes`.
-
-FAILED = ["500", "502-504"]  # another copy may answer. 429 from a sleep group: the request has waited long enough
-
-
-def sleeping_balancers(d: Deployment) -> list[str]:
-    """The Traefik services of its copies in sleep groups. Their health says whether a copy can answer."""
-    names = ["1", "2"] if len(d.sleep_groups) == 2 else ["sleeping"]
-    return [f"{d.name}-{name}" for name in names[: len(d.sleep_groups)]]
-
-
-def _sleeping_route(company: Company, d: Deployment, key: str) -> dict:
-    """The route to the copies in sleep groups.
-
-    <name>-1, <name>-2   the main copy and the second copy
-    <name>-1-if-free     the main copy, unless a busy model would have to pause for the request
-    <name>-sleeping      asks <name>-1-if-free, then <name>-2, then <name>-1. Without a second copy: the main copy
-    """
-    name, services = d.name, {}
-    for service, group_name in zip(sleeping_balancers(d), d.sleep_groups, strict=True):
-        group = company.sleep_groups[group_name]
-        url = f"http://{company.machines[group.machine].address}:{company.port(str(group.gpu))}"
-        services[service] = _balancer([url], f"/health/{name}")
-    middlewares = {f"{name}-key": _header("X-Sleep-Group-Key", key)}
-    if len(d.sleep_groups) == 2:
-        middlewares[f"{name}-if-free"] = _header("X-Tgs-If-Free", "yes")
-        services[f"{name}-1-if-free"] = services[f"{name}-1"] | {"middlewares": [f"{name}-if-free"]}
-        services[f"{name}-2-then-1"] = _failover(company, f"{name}-2", f"{name}-1", FAILED)
-        services[f"{name}-sleeping"] = _failover(company, f"{name}-1-if-free", f"{name}-2-then-1", FAILED)
-    router = {"rule": _rule(company, d), "service": f"{name}-sleeping", "middlewares": [f"{name}-key"]}
-    return {"http": {"routers": {f"{name}-sleeping": router}, "middlewares": middlewares, "services": services}}
-
-
-def _copies_route(company: Company, d: ManagedDeployment) -> dict:
-    """The route to the copies with devices of their own. tgs-machine fills in their URLs and the limit.
-
-    With a sleeping copy, that one takes what they cannot: requests above the limit too. Without one, a request that
-    failed goes to another copy after a second, and one above the limit gets 429.
-    """
-    name = d.name
-    limit = {"inFlightReq": {"amount": 1, "sourceCriterion": {"requestHost": True}}}
-    copies = _balancer([], "/health") | {"middlewares": [f"{name}-limit"]}
-    copies["loadBalancer"]["strategy"] = "p2c"
-    router = {"rule": _rule(company, d), "priority": 1000, "service": f"{name}-copies"}  # before the route above
-    middlewares, services = {f"{name}-limit": limit}, {f"{name}-copies": copies}
-    if d.sleep_groups:
-        services[f"{name}-first"] = _failover(company, f"{name}-copies", f"{name}-sleeping", ["429", *FAILED])
-        router |= {"service": f"{name}-first", "middlewares": [f"{name}-key"]}
-    else:
-        middlewares[f"{name}-again"] = {
-            "retry": {
-                "attempts": 3,
-                "initialInterval": "1s",  # by then, the health check has found the failed copy
-                "status": FAILED,
-                "retryNonIdempotentMethod": True,
-                "maxRequestBodyBytes": company.router.max_body_mb * 1_000_000,
-            }
-        }
-        router["middlewares"] = [f"{name}-again"]
-    return {"http": {"routers": {f"{name}-copies": router}, "middlewares": middlewares, "services": services}}
-
-
-def _rule(company: Company, d: Deployment) -> str:
-    return f"Host(`{d.name}.{company.router.domain}`) && PathPrefix(`/v1/`)"
-
-
-def _header(name: str, value: str) -> dict:
-    return {"headers": {"customRequestHeaders": {name: value}}}
-
-
-def _balancer(urls: list[str], health: str) -> dict:
-    check = {"path": health, "interval": "1s", "timeout": "3s"}
-    return {"loadBalancer": {"servers": [{"url": url} for url in urls], "healthCheck": check}}
-
-
-def _failover(company: Company, service: str, fallback: str, status: list[str]) -> dict:
-    errors = {"status": status, "maxRequestBodyBytes": company.router.max_body_mb * 1_000_000}
-    return {"failover": {"service": service, "fallback": fallback, "errors": errors}}
 
 
 def _keys(path: Path, names: list[str]) -> dict[str, str]:

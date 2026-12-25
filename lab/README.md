@@ -17,7 +17,11 @@ open http://localhost:3000/d/tiered-gpu-serving           # Grafana: user admin,
 docker compose -f lab/compose.yaml logs -f scaler         # what the scaler does, and why
 ```
 
+If another program has port 3000 or 9090, set `GRAFANA_PORT` or `PROMETHEUS_PORT` to a free one for the first command.
+
 ## Try it
+
+On Linux, run `sudo chown -R $USER lab/state` first: Docker creates that folder as root.
 
 | Do this | Then watch |
 | --- | --- |
@@ -28,9 +32,9 @@ docker compose -f lab/compose.yaml logs -f scaler         # what the scaler does
 | `docker compose -f lab/compose.yaml kill gpu-c`, later `up -d` | `gpu-d` answers for all three models |
 | Set `mode: pause` in `lab/state/config/company.yaml` | The scaler stops acting, and everything keeps serving |
 
-Remove everything with `docker compose -f lab/compose.yaml down -v --rmi local`, and delete `lab/state`, which holds your
-changed settings and the log of the requests. Do this also before you try a change of the code: a running lab keeps the
-programs that it started with.
+Remove everything with `docker compose -f lab/compose.yaml down -v --rmi local`, and delete `lab/state`, which holds
+your changed settings and the log of the requests. Do this also before you try a change of the code: a running lab keeps
+the programs that it started with.
 
 ## The scenarios
 

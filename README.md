@@ -4,8 +4,11 @@ This repository raises the utilization of GPUs that serve models for several tea
 whole GPUs for a peak that never comes. Here, each deployment (one team's one model) gets the smallest share of a GPU
 that still meets its latency target, and the GPUs that become free can do other work.
 
-A deployment is in one of three tiers. Its record says which, and a change of tier is one edit and one command, without
-downtime.
+A deployment is in one of three tiers. Its record in the settings says which. To change the tier, edit the record and
+run `tgs apply`: the change has no downtime. `tgs` is the command of this repository.
+
+The [web page](https://bqp007.github.io/tiered-gpu-serving/) has the design with its reasons, a reference of the
+settings and endpoints, and the tests with their results.
 
 | Tier | What it gives | For |
 | --- | --- | --- |
@@ -57,7 +60,7 @@ Four open models from 0.6 to 4 billion parameters shared one A100 with 80 GB, in
 each. A group has room for 32 GB of awake models, and the four need 43 GB. The traffic is synthetic.
 [All results](benchmarks/README.md).
 
-| 100 seconds each | Light traffic | Heavy traffic | Light, one group lost for 38 s | All four busy, one group lost |
+| 100 seconds each | Light traffic | Heavy traffic | Light, one group lost | All busy, one group lost |
 | --- | --- | --- | --- | --- |
 | Requests | 133 | 201 | 133 | 800 |
 | Refused or failed | 0 | 0 | 0 | 0 |
@@ -65,9 +68,10 @@ each. A group has room for 32 GB of awake models, and the four need 43 GB. The t
 | 95th percentile | 0.04 s | 0.07 s | 0.05 s | 2.56 s |
 | Longest | 0.05 s | 0.90 s | 1.01 s | 3.64 s |
 
-In the first three runs, three of the four models got requests, and only two requests had to wait for a wake. The last
-run is the hard case: every model got two requests per second, so busy models paused 90 times, and a running answer
-stopped for up to 3.2 s.
+In the first three runs, three of the four models got requests, and only two requests had to wait for a wake. In the
+third one, a group was lost for 38 seconds, in which only a model of the other group got requests. The last run is the
+hard case: every model got two requests per second, so busy models paused 90 times, and a running answer stopped for up
+to 3.2 s.
 
 | Fault, at two requests per second | Requests that failed | Longest wait | The copy answers again after |
 | --- | --- | --- | --- |
@@ -116,13 +120,13 @@ for the scaler and the change of a tier.
 
 | Check | What is real in it | Time |
 | --- | --- | --- |
-| 186 fast tests | The rules, and every file and command that they produce | 12 s |
-| 29 tests with real programs | `tgs-gpu` with Go's race detector, Traefik, processes and ports | 3 minutes |
+| 224 fast tests | The rules, and every file and command that they produce | 20 s |
+| 33 tests with real programs | `tgs-gpu` with Go's race detector, Traefik, processes and ports | 5 minutes |
 | [29 lab scenarios](lab/README.md#the-scenarios) | Docker, SSH, sudo, two Traefik instances, Prometheus, Grafana, and faults on all of them | 1 h 45 min |
 | [GPU benchmark](benchmarks/README.md) | vLLM 0.35.0 with open models on A10, A100 and H100 | 5 to 50 minutes for each program |
 
-Not tested: warm slices on a real GPU, the scaler with real models, and models above 4 billion parameters in a sleep
-group with the present rules.
+Not tested: warm slices on a real GPU, the scaler with real models, two GPU machines with a real network between them,
+and models above 4 billion parameters in a sleep group with the present rules.
 
 ## Work on it
 
@@ -133,11 +137,12 @@ group with the present rules.
 | `config/` | The files that an operator edits |
 | `lab/` | Shows and tests the whole system on one computer |
 | `benchmarks/` | Measures what only a real GPU can show |
-| `docs/` | The drawings of the guides |
+| `docs/` | The web page (`index.html`), and the drawings of the guides |
 
 ```sh
-pip install -e . --group dev
-./check.sh          # before a commit: linters, then all tests except the lab. Needs Go 1.26 and Docker
+pip install -e . --group dev            # needs pip 25.1 or newer
+python3 -m pytest -m 'not integration'  # the fast tests
+./check.sh                              # before a commit: linters, all tests except the lab. Needs Go 1.26, Docker
 ```
 
 A change keeps these rules:

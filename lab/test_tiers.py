@@ -16,7 +16,7 @@ def quiet_end(lab):
 
 def switch(lab, old: str, new: str) -> None:
     line = "copies: 1  # of its own, in the other two tiers\n    tier: "
-    lab.set("deployments.yaml", line + old, line + new)
+    lab.edit("deployments.yaml", line + old, line + new)
     began = time.time()
     said = lab.apply(NAME)
     print(f"\n    {time.time() - began:4.0f} s for `tgs apply`, {said.count('route: ')} route changes", end="")
@@ -50,11 +50,11 @@ def test_a_deployment_moves_through_all_tiers_and_no_request_fails(lab):
 
 
 def test_a_model_that_is_too_busy_to_share_borrows_a_gpu_and_gives_it_back(lab):
-    lab.set("deployments.yaml", "copies: 1  #", "copies: auto  #")
+    lab.edit("deployments.yaml", "copies: 1  #", "copies: auto  #")
     began = time.time()
     lab.traffic(chat_small=8)  # requests are in progress all the time
     lab.wait("it has a GPU of its own", lambda: len(lab.routed(NAME)) == 1, minutes=6)
     lab.traffic(chat_small=0.1)
     lab.wait("it only sleeps again", lambda: not lab.routed(NAME) and not lab.copies(NAME), minutes=8)
     assert lab.only_good_answers(NAME, began)
-    lab.set("deployments.yaml", "copies: auto  #", "copies: 1  #")
+    lab.edit("deployments.yaml", "copies: auto  #", "copies: 1  #")

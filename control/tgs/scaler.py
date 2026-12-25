@@ -10,9 +10,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import prometheus
-from .copies import Bounds, Floor, bounds, least_copies, measured_floor, too_busy_to_share
-from .decide import Load, Plan, decide
-from .fleet import MachineError, NotSure, Observer
+from .copies import measured_floor, need_of
+from .decide import Plan, decide
+from .fleet import Action
+from .observer import MachineError, NotSure, Observer
 from .prometheus import PrometheusError
 from .settings import (
     Company,
@@ -34,9 +35,10 @@ ReadTraffic = Callable[[Company, Iterable[str], datetime, datetime], dict[str, T
 class Scaler:
     def __init__(self, config: Path, observer: Observer, read_traffic: ReadTraffic = prometheus.traffic):
         self._config, self._observer, self._read_traffic = config, observer, read_traffic
-        self._floors: dict[str, Floor] = {}
+        self._floors: dict[str, int] = {}
         self._floors_at = datetime.min.replace(tzinfo=UTC)
         self._floors_for: dict[str, ScaledDeployment] = {}  # the records they were measured for
+        self._floors_rule: tuple = ()  # the settings they were measured with
         self._last_entry: dict | None = None
 
     def round(self, now: datetime) -> dict | None:
@@ -62,16 +64,19 @@ class Scaler:
             recent = self._recent(company, deployments, now)
         except PrometheusError as error:  # no copy is removed, and failed ones are replaced
             entry["metrics"] = str(error)
-        loads = {name: Load.of(traffic.demands(deployments[name].capacity)) for name, traffic in recent.items()}
-        limits = {name: self._bounds(company, d, recent.get(name)) for name, d in deployments.items()}
-        plan = decide(company, deployments, limits, loads, fleet)
+        needs = {
+            # A floor counts only for the record it was measured for.
+            name: need_of(company, d, self._floors[name] if self._floors_for.get(name) == d else 1, recent.get(name))
+            for name, d in deployments.items()
+        }
+        plan = decide(company, deployments, needs, fleet)
         if company.scaler.mode == "act":
             entry["actions"] = self._act(company, plan)
         else:
             entry["actions"] = [_describe(action) for action in plan.first(company.scaler.actions_per_minute)]
         if plan.no_room:
             entry["no room"] = dict(plan.no_room)
-        return entry if plan.no_room else self._new(entry)  # every minute without room is counted
+        return self._new(entry) or (entry if plan.no_room else None)  # every minute without room is counted
 
     def _new(self, entry: dict) -> dict | None:
         if entry == self._last_entry:
@@ -80,17 +85,11 @@ class Scaler:
         return entry
 
     def _measure_floors(self, company: Company, deployments: dict[str, ScaledDeployment], now: datetime) -> None:
-        if deployments != self._floors_for or now - self._floors_at >= FLOORS_EVERY:
-            past = self._read_traffic(company, deployments, now - timedelta(company.placement.history_days), now)
-            load = company.scaler.add_at_load
+        days, load = rule = (company.placement.history_days, company.scaler.add_at_load)
+        if (deployments, rule) != (self._floors_for, self._floors_rule) or now - self._floors_at >= FLOORS_EVERY:
+            past = self._read_traffic(company, deployments, now - timedelta(days), now)
             self._floors = {name: measured_floor(d, past[name], load) for name, d in deployments.items()}
-            self._floors_for, self._floors_at = deployments, now
-
-    def _bounds(self, company: Company, d: ManagedDeployment, recent: Traffic | None) -> Bounds:
-        # The last measured floor, or the least when none was measured for this record.
-        floor = self._floors[d.name].copies if self._floors_for.get(d.name) == d else least_copies(d)
-        known = recent is not None and recent.known_minutes > 0
-        return bounds(d, floor, too_busy_to_share(company, recent) if known else None)
+            self._floors_for, self._floors_rule, self._floors_at = deployments, rule, now
 
     def _recent(self, company: Company, deployments: dict[str, ManagedDeployment], now: datetime) -> dict[str, Traffic]:
         end = now.replace(second=0, microsecond=0)
@@ -110,7 +109,7 @@ class Scaler:
         return results
 
 
-def _describe(action) -> dict:
+def _describe(action: Action) -> dict:
     return {"do": type(action).__name__.lower(), **dataclasses.asdict(action)}
 
 

@@ -38,18 +38,23 @@ class Machine:
     gpu_type: str
     gpus: int
     dedicated_gpus: tuple[int, ...] = ()  # the only whole GPUs that `tgs` may use
-    warm_slices: dict[str, tuple[str, ...]] = field(default_factory=dict)  # by GPU: its slices, as nvidia-smi -L lists
+    warm_slices: dict[int, tuple[str, ...]] = field(default_factory=dict)  # by GPU: its slices, as nvidia-smi -L lists
 
     @property
     def devices(self) -> dict[str, str]:
         """What `tgs` may give to a copy, and its kind: whole GPUs such as "4", and slices such as "6:0"."""
-        gpus = {str(gpu): self.gpu_type for gpu in self.dedicated_gpus}
+        gpus = {str(gpu): device_kind(self.gpu_type) for gpu in self.dedicated_gpus}
         slices = {
-            f"{gpu}:{i}": f"{self.gpu_type} {profile}"
+            f"{gpu}:{i}": device_kind(self.gpu_type, profile)
             for gpu, profiles in self.warm_slices.items()
             for i, profile in enumerate(profiles)
         }
         return gpus | slices
+
+
+def device_kind(gpu_type: str, profile: str | None = None) -> str:
+    """Of a whole GPU, or of a slice with this MIG profile."""
+    return f"{gpu_type} {profile}" if profile else gpu_type
 
 
 @dataclass(frozen=True)
@@ -136,6 +141,14 @@ class Company:
         gpu, _, piece = device.partition(":")
         return self.first_port + 10 * int(gpu) + int(piece or 0)
 
+    def url(self, machine: str, device: str) -> str:
+        """Where the server on this device answers."""
+        return f"http://{self.machines[machine].address}:{self.port(device)}"
+
+    def gpu_memory_gb(self, group: str) -> float:
+        """Of the sleep group's GPU."""
+        return self.gpu_types[self.machines[self.sleep_groups[group].machine].gpu_type].memory_gb
+
 
 # --- Deployment records -----------------------------------------------------
 
@@ -190,7 +203,7 @@ class Deployment:
     @property
     def device_kind(self) -> str:
         """As in Machine.devices."""
-        return f"{self.gpu_type} {self.slice}" if self.tier == "warm_slice" else self.gpu_type
+        return device_kind(self.gpu_type, self.slice if self.tier == "warm_slice" else None)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -227,8 +240,8 @@ def members_of(group: str, deployments: dict[str, Deployment]) -> list[Deploymen
 
 def room_gb(company: Company, group: str, deployments: dict[str, Deployment]) -> float:
     """GPU memory for awake members: what all members hold while asleep is not available."""
-    memory = company.gpu_types[company.machines[company.sleep_groups[group].machine].gpu_type].memory_gb
-    return memory - len(members_of(group, deployments)) * company.placement.sleeping_memory_gb
+    asleep = len(members_of(group, deployments)) * company.placement.sleeping_memory_gb
+    return company.gpu_memory_gb(group) - asleep
 
 
 # --- Loading ----------------------------------------------------------------
@@ -246,7 +259,7 @@ def load_company(path: Path) -> Company:
         for gpu in machine.dedicated_gpus:
             _claim(owners, name, gpu, machine, f"{where}.dedicated_gpus")
         for gpu in machine.warm_slices:
-            _claim(owners, name, int(gpu) if gpu.isdigit() else -1, machine, f"{where}.warm_slices")
+            _claim(owners, name, gpu, machine, f"{where}.warm_slices")
     for name, group in company.sleep_groups.items():
         where = f"{path}: sleep_groups.{name}"
         if not _NAME.fullmatch(name):
@@ -343,6 +356,11 @@ def _check_group(name: str, company: Company, deployments: dict[str, Deployment]
         raise SettingsError(f"{where}: the members need {needed_gb:g} GB of RAM, ram_gb is {ram_gb:g}")
 
 
+def _key(kind: type, key: Any, where: str) -> Any:
+    """YAML reads an unquoted name such as 7 as a number."""
+    return str(key) if kind is str else _build(kind, key, f"{where}: {key}")
+
+
 def _read(path: Path) -> dict[str, Any]:
     try:
         data = yaml.safe_load(path.read_text())
@@ -388,7 +406,9 @@ def _build(kind: Any, value: Any, where: str) -> Any:
     if origin is dict:
         if not isinstance(value, dict):
             raise SettingsError(f"{where}: must be a mapping")
-        return {str(k): v if args[1] is Any else _build(args[1], v, f"{where}.{k}") for k, v in value.items()}
+        return {_key(args[0], k, where): _build(args[1], v, f"{where}.{k}") for k, v in value.items()}
+    if kind is Any:
+        return value
     if kind is float and isinstance(value, int) and not isinstance(value, bool):
         value = float(value)
     if not isinstance(value, kind) or (isinstance(value, bool) and kind is not bool):

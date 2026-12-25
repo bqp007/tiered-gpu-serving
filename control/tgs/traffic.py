@@ -29,10 +29,13 @@ class Traffic:
         known = [v for v in self.rps if not math.isnan(v)]
         return sum(known) / len(known) if known else 0.0
 
-    def before(self, minute: int, count: int) -> Traffic:
-        """The last `count` minutes before `minute`."""
-        window = slice(max(0, minute - count), minute)
-        return Traffic(self.rps[window], self.in_progress[window])
+    def until(self, minute: int, before: int) -> Traffic:
+        """That minute and the ones `before` it. Nothing is known of the time before the first one."""
+
+        def part(values: Sequence[float]) -> list[float]:
+            return [values[i] if i >= 0 else math.nan for i in range(minute - before, minute + 1)]
+
+        return Traffic(part(self.rps), part(self.in_progress))
 
     def demands(self, capacity: Capacity) -> list[float]:
         return [demand(rps, busy, capacity) for rps, busy in zip(self.rps, self.in_progress, strict=True)]
@@ -53,11 +56,6 @@ def idle_share(traffic: Traffic, idle_after: int) -> float:
     active = active_minutes(traffic, idle_after)
     known = [a for a, rps in zip(active, traffic.rps, strict=True) if not math.isnan(rps)]
     return known.count(False) / len(known) if known else 0.0
-
-
-def busy_share(traffic: Traffic) -> float:
-    """Share of the minutes in which requests were in progress. A minute without data counts as quiet."""
-    return sum(v > 0 for v in traffic.in_progress) / len(traffic.in_progress)
 
 
 def demand(rps: float, in_progress: float, capacity: Capacity) -> float:

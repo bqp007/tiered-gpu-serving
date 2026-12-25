@@ -18,7 +18,8 @@ import (
 	"time"
 )
 
-const drainLimit = 30 * time.Second // for the requests of a member that left the settings, or of all when the program stops
+// drainLimit is for the requests of a member that left the settings, or of all when the program stops.
+const drainLimit = 30 * time.Second
 
 // Settings is the file tgs-gpu.json, which `tgs files` writes.
 type Settings struct {
@@ -27,12 +28,15 @@ type Settings struct {
 }
 
 type MemberConfig struct {
-	Name     string   `json:"name"`
-	Key      string   `json:"key"`       // says which member a request is for; the router adds it. Empty: the GPU has one member
-	MemoryMB int      `json:"memory_mb"` // held while awake
-	WaitS    float64  `json:"wait_s"`    // longest wait of a request for an awake server
-	Command  []string `json:"command"`   // starts vLLM; the port is added
-	WarmUp   WarmUp   `json:"warm_up"`
+	Name    string   `json:"name"`
+	Command []string `json:"command"` // starts vLLM; the port is added
+	WarmUp  WarmUp   `json:"warm_up"`
+	Alone   bool     `json:"alone"` // it has the GPU to itself: it never sleeps, and all requests are for it
+
+	// Only in a sleep group. The requests for a member that never sleeps have nothing to wait for.
+	Key      string  `json:"key"`       // says which member a request is for; the router adds it
+	MemoryMB int     `json:"memory_mb"` // held while awake
+	WaitS    float64 `json:"wait_s"`    // longest wait of a request for an awake server
 }
 
 type WarmUp struct {
@@ -126,7 +130,7 @@ func handler(group *Group) http.Handler {
 			return
 		}
 		defer group.Leave(turn)
-		turn.server.serve(w, r, turn.stuck)
+		turn.server.serve(w, r, turn.frozen)
 	})
 	return mux
 }

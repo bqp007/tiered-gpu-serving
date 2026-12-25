@@ -141,7 +141,8 @@ def _compose(config: dict[str, Any], deployment: str, devices: list[str], *comma
         "TGS_DEVICES": ",".join(devices),
         "TGS_PORT": str(ports[devices[0]]),
     }
-    project = f"tgs-{deployment}-{devices[0].replace(':', '-')}"
+    # No name has a "_", so a copy never has the project of a sleep group, which is tgs-<group>.
+    project = f"tgs-{deployment}_{devices[0].replace(':', '-')}"
     return _run("docker", "compose", "-p", project, "-f", files[deployment], *command, **variables)
 
 

@@ -1,6 +1,6 @@
 # A GPU machine or a router machine, as a container: SSH, sudo and tgs-machine as machines/README.md sets them up. A GPU
 # machine also has its own Docker, a stand-in for nvidia-smi, and the image that `tgs` starts (`tgs-gpu`, in compose.yaml).
-FROM docker:dind
+FROM docker:29.10.2-dind
 RUN apk add --no-cache curl keepalived openssh-server python3 rsync sudo
 RUN adduser -D -s /bin/sh tgs && echo 'tgs:*' | chpasswd -e && install -d -o tgs -g tgs -m 0700 /home/tgs/.ssh
 COPY machines/tgs-machine /usr/local/sbin/

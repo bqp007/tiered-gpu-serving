@@ -24,19 +24,19 @@ import (
 
 const (
 	startLimit = 15 * time.Minute
-	firstLimit = time.Minute      // for the warm-up request and for the first sleep
-	stuckAfter = 10 * time.Second // for a sleep, a wake, and requests without progress: the server is killed
+	firstLimit = time.Minute // for the warm-up request and for the first sleep
 
-	// Without progress for so long, a server gets a test request, and then its waiting requests are given up.
+	// A server whose requests make no progress gets a test request, then counts as frozen, and at last is killed.
 	testAfter   = 2 * time.Second
-	giveUpAfter = 4 * time.Second
+	frozenAfter = 4 * time.Second
+	killAfter   = 10 * time.Second // also after a sleep or a wake that takes so long
 )
 
 // vLLM's answer to a sleep that moved everything, when another server on the GPU took memory in the meantime: vLLM
 // compares the free memory of the whole GPU before and after. A second call finds nothing to move, and succeeds.
 const misread = "Memory usage increased after sleeping"
 
-var errStuck = errors.New("the server makes no progress")
+var errFrozen = errors.New("the server makes no progress")
 
 // server is one vLLM server with its engine processes.
 type server struct {
@@ -45,47 +45,52 @@ type server struct {
 	key    string // of vLLM's own --api-key, if it has one
 	warmUp WarmUp
 	proxy  httputil.ReverseProxy
+	client http.Client   // for our own calls
 	done   chan struct{} // closed when all its processes have ended
 
 	// Group.mu guards these.
 	requests int             // in progress
-	stuck    context.Context // ends when the server makes no progress; a new one follows when it does again
+	frozen   context.Context // ends when the server freezes; a new one follows when it goes on
 	giveUp   context.CancelFunc
 }
 
-func launch(command []string, warmUp WarmUp) (*server, error) {
+func launch(member MemberConfig) (*server, error) {
 	port, err := freePort()
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(command[0], slices.Concat(command[1:], []string{"--host", "127.0.0.1", "--port", port})...)
+	arguments := slices.Concat(member.Command[1:], []string{"--host", "127.0.0.1", "--port", port})
+	cmd := exec.Command(member.Command[0], arguments...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // the engine processes end with it
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 	target := &url.URL{Scheme: "http", Host: "127.0.0.1:" + port}
+	// vLLM closes an idle connection after 5 s. We do it earlier, so that no request and no call meets a closed one.
+	transport := &http.Transport{MaxIdleConnsPerHost: 256, IdleConnTimeout: time.Second}
 	s := &server{
 		id:     cmd.Process.Pid,
 		url:    target,
-		warmUp: warmUp,
+		warmUp: member.WarmUp,
 		done:   make(chan struct{}),
+		client: http.Client{Transport: transport},
 		proxy: httputil.ReverseProxy{
 			Rewrite:       func(r *httputil.ProxyRequest) { r.SetURL(target) },
 			FlushInterval: -1, // each token at once
-			// vLLM closes an idle connection after 5 s. We do it earlier, so that no request meets a closed one.
-			Transport: &http.Transport{MaxIdleConnsPerHost: 256, IdleConnTimeout: time.Second},
+			Transport:     transport,
 			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 				http.Error(w, cmp.Or(context.Cause(r.Context()), err).Error(), http.StatusBadGateway)
 			},
 		},
 	}
-	s.stuck, s.giveUp = context.WithCancel(context.Background())
-	if i := slices.Index(command, "--api-key"); i >= 0 {
-		s.key = command[i+1]
+	s.frozen, s.giveUp = context.WithCancel(context.Background())
+	if i := slices.Index(member.Command, "--api-key"); i >= 0 {
+		s.key = member.Command[i+1]
 	}
 	go func() {
-		log.Printf("process %d ended: %v", s.id, cmd.Wait())
+		err := cmd.Wait()
+		log.Printf("%s: server ended: %v", member.Name, err)
 		for syscall.Kill(-s.id, syscall.SIGKILL) == nil { // engine processes outlive a killed server
 			time.Sleep(50 * time.Millisecond)
 		}
@@ -94,19 +99,20 @@ func launch(command []string, warmUp WarmUp) (*server, error) {
 	return s, nil
 }
 
-// serve passes a request on. Until its answer has begun, the request fails when the server gets stuck, so that the
-// router can ask the second copy.
-func (s *server) serve(w http.ResponseWriter, r *http.Request, stuck context.Context) {
+// serve passes a request on. Until its answer has begun, the request fails when the server freezes, so that the router
+// can ask the second copy.
+func (s *server) serve(w http.ResponseWriter, r *http.Request, frozen context.Context) {
 	ctx, cancel := context.WithCancelCause(r.Context())
 	defer cancel(nil)
-	hasBegun := context.AfterFunc(stuck, func() { cancel(errStuck) })
+	stop := context.AfterFunc(frozen, func() { cancel(errFrozen) })
+	defer stop() // for a request that ends before its answer begins
 	proxy := s.proxy
 	proxy.ModifyResponse = func(answer *http.Response) error {
 		if err := awaitFirstPart(answer); err != nil {
 			return err
 		}
-		if !hasBegun() {
-			return errStuck
+		if !stop() {
+			return errFrozen
 		}
 		return nil
 	}
@@ -182,8 +188,8 @@ func (s *server) warm(limit time.Duration) error {
 	return err
 }
 
-// setSleeping moves the weights to system RAM, or back. vLLM keeps the requests in progress, and goes on with them after
-// the wake.
+// setSleeping moves the weights to system RAM, or back. vLLM keeps the requests in progress, and goes on with them
+// after the wake.
 func (s *server) setSleeping(sleeping bool, limit time.Duration) error {
 	path := "/wake_up"
 	if sleeping {
@@ -245,7 +251,7 @@ func (s *server) call(method, path string, body []byte, limit time.Duration) ([]
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer "+s.key)
-	answer, err := http.DefaultClient.Do(request)
+	answer, err := s.client.Do(request)
 	if err != nil {
 		return nil, err
 	}

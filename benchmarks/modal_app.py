@@ -1,22 +1,24 @@
-"""Run gpu_bench.py on rented GPUs (modal.com), in the image of machines/gpu/Dockerfile.
+"""Run a benchmark program on a rented GPU (modal.com), in the image of machines/gpu/Dockerfile.
 
-    modal run benchmarks/modal_app.py::download                          the weights, once, without a GPU
-    GPU=A100-80GB modal run --detach benchmarks/modal_app.py --job ID --args "solo OUT chat-4b" --minutes 20
-    GPU=A100-80GB:2 RAM_GB=176 modal run --detach benchmarks/modal_app.py --job ID --args "groups OUT" --minutes 65
-    modal volume get tgs-bench ID                                        the results
+    modal run benchmarks/modal_app.py::download                                           the weights, once
+    GPU=... modal run --detach benchmarks/modal_app.py --job ID --args "one_model.py OUT chat-4b" --minutes 15
+    modal volume get tgs-bench ID                                                         the results
 
-A job stops after `--minutes`, whatever happens to the computer that started it, and its ID works once.
+README.md has the commands of the published runs. A job stops after `--minutes`, whatever happens to the computer that
+started it, and its ID works once.
 """
 
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import modal
 
 ROOT = Path(__file__).resolve().parents[1]
+PROGRAMS = "/repo/benchmarks"  # in the image
 app = modal.App("tgs-bench")
 results = modal.Volume.from_name("tgs-bench", create_if_missing=True)
 weights = modal.Volume.from_name("tgs-bench-weights", create_if_missing=True)
@@ -30,11 +32,11 @@ if modal.is_local():
         .apt_install("tini")
         .dockerfile_commands("COPY --from=traefik:v3.8.3 /usr/local/bin/traefik /usr/local/bin/traefik")
         .env({"HF_HUB_DISABLE_PROGRESS_BARS": "1", "PYTHONPATH": "/repo/control"})
-        .env({"TRAFFIC_S": os.environ.get("TRAFFIC_S", "480")})  # for each of the three traffic runs of `groups`
         .add_local_dir(ROOT / "control/tgs", "/repo/control/tgs")
         .add_local_file(machines / "router/traefik.yaml", "/repo/machines/router/traefik.yaml")
-        .add_local_file(ROOT / "benchmarks/gpu_bench.py", "/repo/gpu_bench.py")
     )
+    for program in (ROOT / "benchmarks").glob("*.py"):
+        image = image.add_local_file(program, f"{PROGRAMS}/{program.name}")
 WEIGHTS = {"/root/.cache/huggingface": weights}
 
 
@@ -42,8 +44,8 @@ WEIGHTS = {"/root/.cache/huggingface": weights}
 def download() -> None:
     from huggingface_hub import snapshot_download
 
-    os.sys.path.insert(0, "/repo")
-    from gpu_bench import MODELS
+    sys.path.insert(0, PROGRAMS)
+    from common import MODELS
 
     for model in MODELS.values():
         began = time.time()
@@ -63,8 +65,8 @@ def bench(job: str, args: str, minutes: int) -> str:
         return "refused: this job ID has run"
     out.mkdir(parents=True)
     results.commit()
-    command = ["python3", "/repo/gpu_bench.py", *(str(out) if a == "OUT" else a for a in args.split())]
-    process = subprocess.Popen(command, start_new_session=True)
+    command = ["python3", *(str(out) if a == "OUT" else a for a in args.split())]
+    process = subprocess.Popen(command, cwd=PROGRAMS, start_new_session=True)
     end = time.time() + minutes * 60
     while process.poll() is None and time.time() < end:
         time.sleep(5)

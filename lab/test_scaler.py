@@ -34,23 +34,14 @@ def balanced(lab, copies: int) -> bool:
 
 def long_answers(lab, seconds: int) -> Callable[[], bool]:
     """Four requests that take so long. Call the result to wait for them: did all four arrive whole?"""
-    code = f"""
-import http.client, json
-c = http.client.HTTPConnection("10.77.0.100", timeout={seconds} + 480)
-body = json.dumps({{"stream": True, "hold_s": {seconds}}})
-c.request("POST", "/v1/completions", body, {{"Host": "{NAME}.models.lab"}})
-body = c.getresponse().read()
-print("whole" if b"[DONE]" in body else "cut")
-"""
-    pool = ThreadPoolExecutor(4)
-    answers = [pool.submit(lab.python, code) for _ in range(4)]
+    answers = ThreadPoolExecutor(1).submit(lab.burst, NAME, 4, hold_s=seconds)
     time.sleep(2)
-    return lambda: all(answer.result().strip() == "whole" for answer in answers)
+    return lambda: answers.result() == {200: 4}
 
 
 def test_a_copy_started_by_hand_serves_until_those_of_the_scaler_do(lab):
     first = time.time()
-    lab.set("company.yaml", "mode: act", "mode: dry_run")
+    lab.edit("company.yaml", "mode: act", "mode: dry_run")
     lab.wait("the scaler only looks", lambda: any(e.get("mode") == "dry_run" for e in lab.scaler_log(first)))
     for place in lab.copies():  # from before: the lab starts with the scaler on
         machine, port = place.split(":")
@@ -65,7 +56,7 @@ def test_a_copy_started_by_hand_serves_until_those_of_the_scaler_do(lab):
     assert lab.running() == [] and lab.routed() == ["gpu-a:9050"]
 
     acting = time.time()
-    lab.set("company.yaml", "mode: dry_run", "mode: act")
+    lab.edit("company.yaml", "mode: dry_run", "mode: act")
     lab.wait("two copies on two machines serve", lambda: balanced(lab, 2))
     assert lab.only_good_answers(NAME, acting)
     lab.on("gpu-a", "docker", "rm", "-f", "by-hand")
@@ -207,13 +198,13 @@ def test_wrong_settings_and_the_kill_switch_change_nothing(lab):
     lab.on(before[0].split(":")[0], "docker", "kill", container(before[0]))
     time.sleep(70)
     assert len(lab.running()) == len(before) - 1  # paused: it does not even replace a copy
-    lab.set("company.yaml", "mode: pause", "mode: act")
+    lab.edit("company.yaml", "mode: pause", "mode: act")
     lab.wait("two copies serve", lambda: balanced(lab, 2), minutes=12)
 
 
 def test_a_new_version_replaces_the_copies_without_an_error(lab):
     began, old = time.time(), versions(lab)
-    lab.set("deployments.yaml", "Qwen/Qwen3-32B", "Qwen/Qwen3-32B-v2")
+    lab.edit("deployments.yaml", "Qwen/Qwen3-32B", "Qwen/Qwen3-32B-v2")
     lab.wait("both copies are new", lambda: len(new := versions(lab)) == 2 and not {*new} & {*old}, minutes=10)
     assert balanced(lab, 2) and lab.only_good_answers(NAME, began)
 
@@ -226,11 +217,11 @@ def versions(lab) -> list[str]:
 
 def test_a_new_version_that_does_not_start_never_replaces_a_good_copy(lab):
     began = time.time()
-    lab.set("deployments.yaml", "Qwen/Qwen3-32B-v2", "Qwen/Qwen3-32B-broken")
+    lab.edit("deployments.yaml", "Qwen/Qwen3-32B-v2", "Qwen/Qwen3-32B-broken")
     lab.wait("a copy with it has failed", lambda: "failed its checks" in str(lab.scaler_log(began)), minutes=7)
     time.sleep(60)
     assert len(lab.routed()) == 2 and lab.only_good_answers(NAME, began)
-    lab.set("deployments.yaml", "Qwen/Qwen3-32B-broken", "Qwen/Qwen3-32B-v2")
+    lab.edit("deployments.yaml", "Qwen/Qwen3-32B-broken", "Qwen/Qwen3-32B-v2")
     lab.wait("the good version runs on two copies", lambda: balanced(lab, 2), minutes=8)
     assert lab.only_good_answers(NAME, began)
 
@@ -253,9 +244,7 @@ def test_a_broken_gpu_and_one_that_someone_else_uses_are_left_out(lab):
 
 def test_the_floor_is_learned_from_the_traffic_of_the_past(lab):
     lab.wait("two copies are left from before", lambda: balanced(lab, 2), minutes=12)
-    lab.set("company.yaml", "history_days: 0", "history_days: 1")
-    lab.compose("restart", "scaler")  # it measures the floor when it starts, and then each week
+    lab.edit("company.yaml", "history_days: 0", "history_days: 1")
     lab.wait("enough copies stay for the fastest rise it saw", lambda: len(lab.running()) >= 4, minutes=5)
-    lab.set("company.yaml", "history_days: 1", "history_days: 0")
-    lab.compose("restart", "scaler")
+    lab.edit("company.yaml", "history_days: 1", "history_days: 0")
     lab.wait("without that history, two are left", lambda: balanced(lab, 2), minutes=12)

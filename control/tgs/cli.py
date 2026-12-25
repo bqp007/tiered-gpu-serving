@@ -9,7 +9,7 @@ from pathlib import Path
 from . import check, replay, report, scaler
 from .apply import NotApplied, apply
 from .files import FOLDER, write_files
-from .fleet import Observer
+from .observer import Observer
 from .prometheus import PrometheusError
 from .settings import SettingsError, load_company, load_deployments, scaled
 

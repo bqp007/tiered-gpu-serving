@@ -16,11 +16,12 @@ from pathlib import Path
 import pytest
 
 from tgs.files import machine_files
-from tgs.fleet import _healthy_urls, _routes, http_get, traefik_state
+from tgs.observer import http_get, traefik_state
+from tgs.routes import healthy_urls, read, wanted
 from tgs.settings import Capacity, Machine, SleepGroup
 
 IMAGE = "traefik:v3.8.3"  # as in machines/router/compose.yaml
-HELPER = Path(__file__).parent.parent / "tgs-machine"
+SCRIPT = Path(__file__).parent.parent / "tgs-machine"
 STATIC = Path(__file__).parent.parent / "router" / "traefik.yaml"
 
 
@@ -28,14 +29,11 @@ def _docker(*args):
     return subprocess.run(["docker", *args], capture_output=True, text=True)
 
 
-def _no_image() -> bool:
-    return shutil.which("docker") is None or _docker("image", "inspect", IMAGE).returncode != 0
+def _no_docker() -> bool:
+    return shutil.which("docker") is None or _docker("info").returncode != 0
 
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(_no_image(), reason=f"needs Docker and {IMAGE}"),
-]
+pytestmark = [pytest.mark.integration, pytest.mark.skipif(_no_docker(), reason="needs Docker")]
 
 
 class Backend(http.server.BaseHTTPRequestHandler):
@@ -140,7 +138,7 @@ def router(traefik, backends, company, deployments, tmp_path):
     (tmp_path / "machine.json").write_text(files.pop("machine.json"))
     for file, content in files.items():
         (tmp_path / file).write_text(content)
-    wait_for(lambda: len(_healthy_urls(state(api))) >= 4)
+    wait_for(lambda: healthy_urls(state(api)) == {url_of(server) for server in backends[:2]})
 
     class Router:
         servers = backends
@@ -151,12 +149,10 @@ def router(traefik, backends, company, deployments, tmp_path):
                 "TGS_FOLDER": str(tmp_path),
                 "SSH_ORIGINAL_COMMAND": " ".join(["route", name, str(limit), *urls]),
             }
-            subprocess.run([HELPER], env=env, check=True, capture_output=True)
-            wait_for(lambda: self.route(name) and self.route(name).urls == set(urls))
-            wait_for(lambda: set(urls) <= set(_healthy_urls(state(api))))
-
-        def route(self, name):
-            return _routes(state(api)).get(name)
+            subprocess.run([SCRIPT], env=env, check=True, capture_output=True)
+            route = wanted(company, records[name], urls, limit)
+            wait_for(lambda: read(state(api)).get(name) == route)  # else the scaler would write it each minute
+            wait_for(lambda: set(urls) <= healthy_urls(state(api)))
 
         def ask(self, name, path="/v1/completions", **options):
             return post(web, f"{name}.models.test", path, **options)
@@ -171,7 +167,6 @@ def router(traefik, backends, company, deployments, tmp_path):
 def test_traefik_follows_the_route_and_answers_the_excess_with_429(router):
     one, _, own = router.servers
     router.set_route("alone", 2, url_of(own))
-    assert router.route("alone").limit == 2
     assert router.ask("alone")[1]["copy"] == own.server_port
     assert router.ask("alone", "/sleep")[0] == 404  # vLLM's own calls are not reachable
     assert router.ask("other")[0] == 404

@@ -64,8 +64,8 @@ other member is restarted, and all keys stay.
    for longest before the others.
 4. If that is not enough, a busy member pauses: it goes to sleep with its requests, and gets a turn after those that
    already wait. Its streams stop for that time and then go on.
-5. A busy member pauses only after a turn that was as long as its own last sleep and wake together. Otherwise two busy
-   models would push each other out without end.
+5. A busy member pauses only after a stay on the GPU that was as long as its own last sleep and wake together.
+   Otherwise two busy models would push each other out without end.
 
 A member stays awake until another one needs its memory. The members that are awake always fit the GPU.
 
@@ -76,7 +76,7 @@ length of a pause: up to 3.2 s in our test with four small models, more with lar
 | What the router gets | When | What the router does |
 | --- | --- | --- |
 | The model's answer | Also a 400 or 404 from the model | Passes it on |
-| 503 at once | The member loads from disk, or its server hangs. Or a busy member would have to pause, and the router has not asked the second copy yet | Asks the other copy |
+| 503 at once | The member loads from disk, its server is frozen, or the load of another member needs its room. While the router has not asked the second copy yet, also when a busy member would have to pause or another member already waits for room | Asks the other copy |
 | 500 or 502 | The server failed before the first part of its answer | Asks the other copy |
 | No connection within 1 s | The machine is lost | Asks the other copy |
 | 429 with `Retry-After` | The request waited for the whole limit | Passes it on |
@@ -89,8 +89,8 @@ the moment it gets the request. So a request that waits at one copy and is then 
 | Failure | How `tgs-gpu` notices | What it does |
 | --- | --- | --- |
 | The server or its engine process ends | At once | Starts it again, after 1 s, then 2 s, up to 1 minute after each failure |
-| The server hangs with requests | No metric of its engine changes for 4 s, also not after a test request at 2 s | Its waiting requests get 502 and new ones 503, so another copy answers them |
-| It still hangs | The same for 10 s | Stops it and starts it again. A server that makes progress before that just goes on |
+| The server freezes with requests in progress | No metric of its engine changes for 4 s, also not after a test request at 2 s | Its waiting requests get 502 and new ones 503, so another copy answers them |
+| It stays frozen | The same for 10 s | Stops it and starts it again. A server that makes progress before that just goes on |
 | A sleep or a wake fails, or takes more than 10 s | The call itself | The same: a server in an unknown state could hold memory |
 
 Members load side by side as far as they fit the GPU, and only in room that no other member needs. After a minute

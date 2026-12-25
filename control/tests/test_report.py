@@ -74,8 +74,8 @@ def test_minutes_in_which_a_sleep_group_is_too_small_are_counted_also_with_a_mac
     assert "| pair | 5 | 8 |" in render(report) and "| other | 0 | 0 |" in render(report)
 
 
-def test_the_report_reads_prometheus_and_writes_one_file(small, record, prometheus_url, tmp_path):
-    company = replace(small, prometheus=replace(small.prometheus, url=prometheus_url))
+def test_the_report_reads_prometheus_and_writes_one_file(small, record, prometheus, tmp_path):
+    company = replace(small, prometheus=replace(small.prometheus, url=prometheus.url))
     text = write_report(company, {"chat-small": record("chat-small")}, tmp_path).read_text()
     assert "14.0 of 14 days\n" in text
     assert "| gpu-c | 0 | 25% | 12.0 GB |" in text and "somebody-elses-machine" not in text

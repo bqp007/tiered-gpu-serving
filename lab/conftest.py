@@ -17,9 +17,9 @@ ANSWERED_WITHIN_S = 7  # the longest accepted wait and one answer
 
 
 class Lab:
-    def compose(self, *args: str, text: str | None = None, check: bool = True) -> str:
+    def compose(self, *args: str, check: bool = True) -> str:
         command = ["docker", "compose", "-f", str(LAB / "compose.yaml"), *args]
-        done = subprocess.run(command, input=text, capture_output=True, text=True, cwd=LAB.parent)
+        done = subprocess.run(command, capture_output=True, text=True, cwd=LAB.parent)
         assert not check or done.returncode == 0, f"{' '.join(args)}: {done.stderr[-2000:]}"
         return done.stdout + (done.stderr if not check else "")
 
@@ -34,8 +34,8 @@ class Lab:
 
     # --- The operator ---
 
-    def set(self, file: str, old: str, new: str) -> None:
-        """Edit a settings file, and bring the files of the machines up to date."""
+    def edit(self, file: str, old: str, new: str) -> None:
+        """Change a settings file, and bring the files of the machines up to date."""
         path = STATE / "config" / file
         text = path.read_text()
         assert text.count(old) == 1, (file, old)
@@ -75,23 +75,13 @@ class Lab:
         return bool(answers) and set(answers) == {200}
 
     def burst(self, deployment: str, count: int, hold_s: float) -> Counter:
-        """So many requests at the same time."""
-        answers = self.python(f"""
-import collections, http.client, json, threading
-seen = collections.Counter()
-def ask():
-    c = http.client.HTTPConnection("10.77.0.100", timeout=60)
-    c.request("POST", "/v1/completions", json.dumps({{"hold_s": {hold_s}}}), {{"Host": "{deployment}.models.lab"}})
-    seen[c.getresponse().status] += 1
-threads = [threading.Thread(target=ask) for _ in range({count})]
-[t.start() for t in threads]; [t.join() for t in threads]
-print(json.dumps(seen))
-""")
-        return Counter({int(status): n for status, n in json.loads(answers).items()})
+        """So many requests at the same time: status → number of requests."""
+        command = ("python3", "/lab/client.py", deployment, str(count), str(hold_s))
+        return Counter(json.loads(self.on("client", *command)))
 
-    def python(self, code: str) -> str:
-        """Run it where the users are."""
-        return self.compose("exec", "-T", "client", "python3", "-", text=code)
+    def ask(self, deployment: str) -> int | str:
+        [status] = self.burst(deployment, 1, hold_s=0)
+        return status
 
     # --- The fleet ---
 
@@ -133,9 +123,9 @@ print(json.dumps(seen))
         return took
 
 
-def container(place: str, deployment: str = "chat-large") -> str:
-    """The container of the copy on a whole GPU."""
-    return f"tgs-{deployment}-{(int(place.split(':')[1]) - 9000) // 10}-tgs-gpu-1"
+def container(place: str) -> str:
+    """The container of the copy of chat-large at this machine and port."""
+    return f"tgs-chat-large_{(int(place.split(':')[1]) - 9000) // 10}-tgs-gpu-1"
 
 
 @pytest.fixture(scope="session")
