@@ -1,0 +1,24 @@
+# Runs the scenarios of the simulation, about 90 minutes, when somebody starts it: Actions, simulation, Run workflow.
+name: simulation
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  scenarios:
+    strategy:
+      fail-fast: false
+      matrix:
+        file: [test_sleep_group.py, test_tiers.py, test_scaler.py] # each on a fresh simulation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11" # the oldest that pyproject.toml allows
+      - run: pip install -e . --group dev
+      - run: docker compose -f simulation/compose.yaml up --build -d
+      - run: sudo chown -R "$(id -u)" simulation/state # Docker creates it as root
+      - run: pytest -s -p no:cacheprovider --rootdir simulation simulation/${{ matrix.file }}
+      - if: failure()
+        run: docker compose -f simulation/compose.yaml logs --no-log-prefix scaler
