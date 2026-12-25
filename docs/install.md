@@ -37,8 +37,8 @@ A team that uses only sleep groups needs neither `tgs-machine` nor the SSH key.
    A sleeping model wakes at this speed. Set the result as `placement.copy_gb_per_s`: the report uses it to judge
    whether a model can share. From 20 GB/s on, a wake takes about as long as in our [results](../benchmarks/README.md).
 
-3. Run `tgs files` on the control machine. It writes one folder for each machine to `out/machines/`. Copy the folder of
-   this machine to `/etc/tiered-gpu-serving`. All files there must belong to root: who can change them can start any
+3. Run `tgs files` on the control machine. It writes one folder for each machine to `out/machines/`, and the clients' keys
+   to `out/machines/keys.json`, which [stays there](../router/README.md#keys). Copy the folder of this machine to `/etc/tiered-gpu-serving`. All files there must belong to root: who can change them can start any
    container. With a tool that also deletes old files, keep the files that are made on the machine:
 
    ```sh
@@ -58,7 +58,7 @@ with an old `machine.json` or an old compose file of a deployment. It does not s
 `tgs apply` and the scaler reach a machine over SSH, with a key that can run one command: `tgs-machine`. They get no
 shell and no access to Docker, because whoever can use the Docker socket is root on the machine.
 
-`tgs-machine` answers five requests and prints one JSON object. It starts copies and writes routes only for the
+`tgs-machine` answers six requests and prints one JSON object. It starts copies and writes routes only for the
 deployments, devices and routes that `machine.json` names, and stops only copies that it started. Whoever has the key
 can do that, can send those routes to any port of the GPU machines, and nothing else. So keep the key on the control
 machine only.
@@ -116,8 +116,11 @@ services:
       tgs.port: ${TGS_PORT}
 ```
 
-The file runs as root, so only root may change it. Such a copy lacks `tgs-gpu`, so a frozen server whose `/health`
-still answers is not noticed.
+The file runs as root, so only root may change it. Such a copy lacks `tgs-gpu`, so three things are different:
+
+- Nothing checks a key. If the team wants one, its server does it, for example with vLLM's `--api-key`.
+- A full copy lets requests wait without a limit, instead of a 429 after the accepted wait.
+- A frozen server whose `/health` still answers is not noticed.
 
 `TGS_VERSION` is the checksum of the file. When the file changes, `tgs apply` or the scaler replaces the copies one at a
 time.

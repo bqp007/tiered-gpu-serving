@@ -4,6 +4,11 @@ This repository raises the utilization of GPUs that serve models for several tea
 whole GPUs for a peak that never comes. Here, each deployment (one team's one model) gets the smallest share of a GPU
 that still meets its latency target, and the GPUs that become free can do other work.
 
+Its team gives the plan: the average traffic, the size of a copy that handles it, and how many times higher the peak
+is. All planned copies run from the first day. After some days of real traffic, the copies that nobody needs leave one
+at a time, and they come back when the traffic does. A model shares a GPU only when its team says so. The report shows
+how little a team uses of the GPUs that it holds.
+
 A deployment is in one of three tiers. Its record in the settings says which. To change the tier, edit the record and
 run `tgs apply`: the change has no downtime. `tgs` is the command of this repository.
 
@@ -12,22 +17,22 @@ settings and endpoints, and the tests with their results.
 
 | Tier | What it gives | For |
 | --- | --- | --- |
-| [Sleep group](gpu-proxy/README.md) | Several vLLM deployments share one GPU. Those in use are awake, the others wait in system RAM and wake for their next request. A second copy in another group answers when the first cannot | Deployments that are idle at least half the time |
+| [Sleep group](gpu-proxy/README.md) | Several vLLM deployments share one GPU. Those in use are awake, the others wait in system RAM and wake for their next request. A second copy in another group answers when the first cannot | Deployments that are idle at least half the time, and whose team lets them share |
 | [Warm slice](docs/warm-slices.md) | A fixed part of a GPU (NVIDIA MIG) with its own memory and compute | Small models that must always answer at once |
 | Dedicated | Whole GPUs, a fixed number of copies or as many as the traffic needs | Everything else |
 
 ![Clients send requests to Traefik, which passes each one to a sleep group, a warm slice or a dedicated copy. The scaler reads the load from Prometheus, starts and stops copies, and writes the routes.](docs/overview.svg)
 
-Clients call `http://<deployment>.<your domain>/v1/...`, with the `model` name that they send today. Both stay the same
-when a deployment changes its tier.
+Clients call `https://<deployment>.<your domain>/v1/...` with the key of the deployment, and with the `model` name that
+they send today. All of this stays the same when the deployment changes its tier.
 
 Every part is optional, and a deployment takes part only when its team agrees. A record without a tier is only measured.
 
 | Part | What it does | To leave it |
 | --- | --- | --- |
-| [Report](controller/README.md#the-report) | Measures traffic and suggests a tier per deployment. It changes nothing | Stop running it |
+| [Report](controller/README.md#the-report) | Shows per team the GPUs held and how much of them is used, and suggests a tier per deployment. It changes nothing | Stop running it |
 | [Sleep groups](gpu-proxy/README.md) and [warm slices](docs/warm-slices.md) | As above | Change the tier in the record, then `tgs apply` |
-| [Scaler](controller/README.md#the-scaler) | Each minute, follows the traffic with the number of copies, never above the forecast peak. Lends a free GPU to a sleep-group deployment that is too busy to share | Set `mode: pause`, or `copies` to a number |
+| [Scaler](controller/README.md#the-scaler) | Each minute, follows the traffic with the number of copies, up to the planned ones. A model that may share has copies of its own only while it is too busy to share | Set `mode: pause`, or `copies` to a number |
 
 It is not tied to one GPU type: a type is a name and a memory size in the settings. Sleep groups run on any NVIDIA GPU
 that runs vLLM. Warm slices need a GPU with
@@ -63,9 +68,9 @@ watch the scaler add copies.
 
 Ask in this order:
 
-1. **Sleep group**, when all of these hold: it runs on vLLM with one GPU per copy, it may share GPU memory with other
-   teams' models, it is idle at least half the time, its peak is below 70% of what one copy can serve, and it accepts a
-   short outage and the wait for a wake.
+1. **Sleep group**, when all of these hold: its team lets it share a GPU with models of other teams, it runs on vLLM
+   with one GPU per copy, it is idle at least half the time, and it accepts a short outage and the wait for a wake. Its
+   peak is at most 70% of what one copy can serve, or the scaler may start more copies.
 2. **Warm slice**, when one copy fits one GPU and its weights fill at most half of a slice.
 3. **Dedicated** otherwise.
 
@@ -121,27 +126,36 @@ Git ignores your two files. Then [install](docs/install.md) the programs on the 
 
 ### Connections, keys and ports
 
-![Clients reach the routers on port 80. The routers reach the copies on the GPU machines. The control machine reaches all machines by SSH with a key that can only run tgs-machine, and Prometheus with a token if it asks for one.](docs/connections.svg)
+![Clients reach the routers on port 443 or 80. The routers reach the copies on the GPU machines. The control machine reaches all machines by SSH with a key that can only run tgs-machine, and Prometheus with a token if it asks for one.](docs/connections.svg)
 
 | Question | Answer |
 | --- | --- |
-| Which credentials exist? | One SSH key for `tgs`, limited to [five requests](docs/install.md#let-tgs-start-copies). One key per deployment in sleep groups, made by `tgs files`. Optional: a Prometheus token, `HF_TOKEN` for private models |
+| Which credentials exist? | One [key per deployment](router/README.md#keys) for its clients, made by `tgs files`. One SSH key for `tgs`, limited to [six requests](docs/install.md#let-tgs-start-copies). Optional: a Prometheus token, `HF_TOKEN` for private models |
 | Who can reach Docker? | Root on each machine, as today. Nothing here uses the Docker socket over the network |
-| Do clients need a key? | No, unless [you want one](router/README.md#access) |
-| Does it fit our gateway, HTTPS, Prometheus and Grafana? | Yes: [router](router/README.md#access), [monitoring](monitoring/README.md). It brings a [Grafana dashboard](monitoring/dashboard.json) |
+| Can a team call only its own model? | Yes. `tgs-gpu` checks the key in front of each copy. The keys are in one file on the control machine, and the GPU machines have only their hashes. There is no database |
+| Does it fit our gateway, HTTPS, Prometheus and Grafana? | Yes: [HTTPS](router/README.md#https), [gateway](router/README.md#access), [monitoring](monitoring/README.md). It brings a [Grafana dashboard](monitoring/dashboard.json) |
 | How do I find a missing port or permission before go-live? | `tgs check --connections` tries the connections of the control machine, and those of the routers to the sleep groups, and names what is missing |
 
 ## How it is tested
 
 | Check | What is real in it | Time |
 | --- | --- | --- |
-| 238 fast tests | The rules, and every file and command that they produce | 20 s |
-| 35 tests with real programs | `tgs-gpu` with Go's race detector, Traefik, processes and ports | 5 minutes |
-| [29 scenarios in the simulation](simulation/README.md#the-scenarios) | Docker, SSH, sudo, two Traefik instances, Prometheus, Grafana, and faults on all of them | 1 h 45 min |
+| 270 fast tests | The rules, and every file and command that they produce | 30 s |
+| 41 tests with real programs | `tgs-gpu` with Go's race detector, Traefik, processes and ports | 5 minutes |
+| [30 scenarios in the simulation](simulation/README.md#the-scenarios) | Docker, SSH, sudo, two Traefik instances, Prometheus, Grafana, and faults on all of them | 1 h 45 min |
 | [GPU benchmark](benchmarks/README.md) | vLLM 0.35.0 with open models on A10, A100 and H100 | 5 to 50 minutes for each program |
 
 Not tested: warm slices on a real GPU, the scaler with real models, two GPU machines with a real network between them,
 and models above 4 billion parameters in a sleep group with the present rules.
+
+## Limitations
+
+- **vLLM only.** `tgs` starts, puts to sleep, scales and repairs vLLM servers, because it relies on vLLM's sleep mode and
+  metrics. A model on another engine stays on GPUs of its own, run by its team as today. The report can list it.
+- **A sleep group protects memory, not speed.** Models that are awake together share the compute of the GPU.
+- **Plain HTTP between the routers and the GPU machines.** This network must be private.
+- **A team's own compose file has no `tgs-gpu` in front.** Its server [checks its own key and has no limit for full
+  copies](docs/install.md#a-compose-file-of-your-own).
 
 ## Work on it
 

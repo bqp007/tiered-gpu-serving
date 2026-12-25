@@ -3,7 +3,7 @@
 `tgs` runs on one machine without a GPU. It reads the settings, writes the files of every machine, and moves
 deployments. No request passes through it: when it is down, all copies keep serving.
 
-Its commands are `tgs check`, `tgs files`, `tgs apply`, `tgs scaler` and `tgs report`. The
+Its commands are `tgs check`, `tgs files`, `tgs apply`, `tgs remove`, `tgs scaler` and `tgs report`. The
 [reference](https://bqp007.github.io/tiered-gpu-serving/#r-tgs) says what each one does.
 
 ## Settings
@@ -12,6 +12,17 @@ Two files: [`company.yaml`](../settings/company.example.yaml) and
 [`deployments.yaml`](../settings/deployments.example.yaml). `tgs` refuses a file with an unknown field or a wrong value,
 and names it. The [reference](https://bqp007.github.io/tiered-gpu-serving/#r-settings) explains each field.
 
+The team of a deployment gives its plan with three answers:
+
+| Question | Field | Example |
+| --- | --- | --- |
+| How many requests per second do you expect on average? | `average_rps` | 4 |
+| How large must one copy be to handle that average? | `gpu_type` and `gpus_per_copy`, or `slice` | One A100 |
+| How many times higher is your peak? | `peak_to_average` | 4 |
+
+The last answer, rounded up, is the number of **planned copies**: here 4. They all run from the first day, and more never
+run.
+
 These fields say who sets the number of copies:
 
 | `tier` | `copies` | What runs |
@@ -19,9 +30,9 @@ These fields say who sets the number of copies:
 | Left out | – | What its team runs today. Only the report reads the record |
 | `dedicated`, `warm_slice` | Left out | The same: `tgs` starts nothing |
 | `dedicated`, `warm_slice` | A number | Always so many copies |
-| `dedicated`, `warm_slice` | `auto` | As many as the traffic needs, up to the forecast peak |
+| `dedicated`, `warm_slice` | `auto` | All planned copies for the first days. Then as many of them as the traffic needs |
 | `sleep_group` | Left out, or a number for the other tiers | Only its sleeping copies |
-| `sleep_group` | `auto` | Its sleeping copies. While it is too busy to share, also one dedicated copy |
+| `sleep_group` | `auto` | Its sleeping copies. For the first days, and while it is too busy to share, also copies of its own, up to the planned ones |
 
 Set `copies` for each deployment that may change its tier, and `slice` if it may move to a warm slice. `tgs apply` needs
 `copies`, and `tgs files` then prepares the machines for these tiers.
@@ -81,9 +92,9 @@ the same way, after `tgs files` and a copy of the changed folders. A new `image`
 | A step has no effect for a minute, or nothing changes for longer than a copy may take to start | The command ends and names what it waited for |
 | The command ends early | Every copy in the route still serves. Run it again: it goes on from what runs |
 
-With `copies: auto`, only the scaler changes the number of copies between the limits. So a deployment that moves to a
-sleep group keeps one GPU of its own, until the scaler knows that it is quiet enough to share. With a number in
-`copies`, it gives back all of them at once.
+With `copies: auto`, `tgs apply` starts all planned copies of a deployment that has none. If it has some, it keeps as many,
+and the scaler takes away those that are not needed. So a deployment that moves to a sleep group keeps its own GPUs until
+the scaler knows that it is quiet enough to share. With a number in `copies`, it gives back all of them at once.
 
 A deployment that leaves a sleep group keeps its sleeping copies there. They answer when its other copies are full or
 lost, and a change back takes seconds. They hold system RAM. To remove them, keep this order, so that no route leads to
@@ -94,8 +105,17 @@ something that is gone:
 3. Run `tgs apply <deployment>`: its route no longer needs the sleeping copies.
 4. Copy all folders, and delete old files.
 
-To retire a deployment, delete its record, run `tgs files` and copy the folders. Then delete
-`routes/<name>.copies.yaml` on the routers, and remove its containers, which have the label `tgs.deployment=<name>`.
+## Remove a deployment
+
+Only the operators can do this. First, its clients stop calling it. Then:
+
+1. Delete its record.
+2. Run `tgs remove <name>`, in the same container as `tgs apply`. It takes away the route, waits for the answers in
+   progress for at most `max_restart_limit_s`, and stops the copies with a GPU or a slice of their own.
+3. Run `tgs files` and [copy the folders](../docs/install.md#prepare-a-gpu-machine), the routers first. This deletes its
+   key and its sleeping copies.
+
+If a machine does not answer, the command names it. Run the command again when the machine is back.
 
 ## The scaler
 
@@ -103,20 +123,27 @@ Once a minute, the scaler reads the load from Prometheus and the state of the ma
 starts or stops at most four copies (`scaler.actions_per_minute`). It moves only deployments with `copies` in their
 record, and only on the devices in `dedicated_gpus` and `warm_slices`.
 
-It keeps the number of copies between a floor, which it computes from the past traffic, and a ceiling, the forecast
-peak. The [reference](https://bqp007.github.io/tiered-gpu-serving/#r-scaling) has the rules: when it adds, removes and
-lends copies, and who gets a free GPU first.
+| When | What it does with `copies: auto` |
+| --- | --- |
+| The deployment is new: less than 7 days of traffic are known (`placement.history_days`, from 1 day) | All planned copies run |
+| The load is above 70%, or requests wait long inside the copies | Adds copies, up to the planned ones |
+| For 30 minutes, the other copies would have been enough with at most 60% load | Removes one copy, once its answers are complete. The number never goes below a floor that it computes from the past traffic |
+| The tier is `sleep_group`, and the deployment is quiet enough to share a GPU | Removes the last ones too. The sleeping copies answer |
+
+It changes only the number of copies, never their size. The
+[reference](https://bqp007.github.io/tiered-gpu-serving/#r-scaling) has the exact rules, and who gets a free GPU first.
 
 ### See what it would have done
 
 ```sh
-tgs scaler replay    # the last 14 days; --days changes it
+tgs scaler replay    # the last 7 days; --days changes it
 ```
 
-The replay runs your own past traffic through the rules. It prints, per deployment, the copies held today (`placed_on`
-in its record) and with the scaler, and the minutes over capacity. Traffic that jumps within one copy start gets a high
-floor, so the scaler saves little for it. The replay takes all GPUs that you give to `tgs` as free, so subtract those of
-deployments with a fixed number of copies.
+The replay runs your own past traffic through the rules. It prints, per deployment, the average number of copies today
+and with the scaler, and the minutes over capacity. It leaves out the first days, in which all planned copies run, and
+it counts requests per second only, because past waiting depends on the copies of that time. Traffic that jumps within
+one copy start gets a high floor, so the scaler saves little for it. The replay takes all GPUs that you give to `tgs` as
+free, so subtract those of deployments with a fixed number of copies.
 
 ### Go live
 
@@ -139,7 +166,7 @@ acting, and all copies keep serving. Run one scaler only.
 | A machine is down | Logs why it does not answer. After three minutes, takes its copies out of the route and starts the lost floors on the other machines, highest priority first. A copy that Traefik still reaches stays in the route |
 | A copy does not start on a GPU | Tries another GPU, and takes that one last for an hour. The log has the last lines of the copy |
 | No free GPU | Logs `no room` each minute with the deployment and the missing copies |
-| Prometheus is down, or has a gap | Removes no copy for low traffic and takes back no lent GPU, keeps the floors, still replaces failed copies |
+| Prometheus is down, or has a gap | Removes no copy for low traffic, keeps the floors, still replaces failed copies |
 | One Traefik instance is down | Goes on with the other; the first gets the routes when it is back. Until then, copies that left the route keep running, because the first may still send to them |
 | No GPU machine or no Traefik answers, or a settings file is wrong | Does nothing, and logs why |
 | The scaler restarts | Goes on from what runs, and computes the floors again. Until Prometheus answers, a floor is one copy, or two when no outage is accepted |
@@ -147,15 +174,20 @@ acting, and all copies keep serving. Run one scaler only.
 ## The report
 
 ```sh
-tgs report             # writes out/report/report.md, from the last 14 days (placement.history_days)
+tgs report             # writes out/report/report.md, from the last 7 days (placement.history_days)
 tgs report --days 1    # from the last day: shows a change early, but a weekend looks idle
 ```
 
 Run it as often as you want to act on it. Once a day, for example with cron, is a good start.
 
-The report shows the utilization of each GPU, the suggested tier of each deployment with the reason, and the GPU memory
-that the move would free. A deployment whose record lacks a field is listed with the missing field. For each sleep
-group, it counts the minutes in which the active members did not fit awake together, also with one other machine lost.
+| Section | What it shows |
+| --- | --- |
+| GPUs | Utilization and memory of each GPU |
+| GPUs by team | For each team, the GPUs that its deployments hold and how many of them its traffic leaves unused. It names the deployments that use less than 10% of theirs, and those of them that may share. The team with the most unused GPUs comes first |
+| The plan and the traffic | For each deployment, the planned and the measured average and peak, the copies planned and held, and the minutes in which its copies were full |
+| Suggested moves | A tier for each deployment with the reason, and the GPU memory that the move would free. A missing field of the record is named |
+| Sleep groups | The minutes in which the active members did not fit awake together, also with one other machine lost |
+
 It only reads Prometheus, and no other part needs it.
 
 ## The code
@@ -165,7 +197,7 @@ and the steps that change it. The rest is in three folders:
 
 | Folder | What it does | Modules |
 | --- | --- | --- |
-| `commands/` | One module for each command that you run | `files`, `check`, `apply`, `report`, `scaler`, and `replay` for `tgs scaler replay` |
+| `commands/` | One module for each command that you run | `files`, `check`, `apply`, `remove`, `report`, `scaler`, and `replay` for `tgs scaler replay` |
 | `decisions/` | The rules. They open no file and no connection, so a test needs no machine | `traffic`: how busy a deployment is. `tiers`: which tier fits. `copies`: how many copies. `placement`: on which GPUs. `decide`: the next steps |
 | `connections/` | What goes to and comes from other programs | `observer`: the GPU machines and routers. `health`: when a copy counts as ready or failed. `routes`: Traefik's files, and what its API answers. `prometheus`: the metrics |
 
