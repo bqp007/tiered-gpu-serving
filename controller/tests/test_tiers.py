@@ -6,14 +6,13 @@ from dataclasses import replace
 import pytest
 
 from tgs.decisions.tiers import suggest_tier
-from tgs.decisions.traffic import Traffic, active_minutes, demand, idle_share
-from tgs.settings import Capacity
+from tgs.decisions.traffic import Traffic, active_minutes, idle_share
 
 LOAD = 0.7
 
 
 def traffic(*rps, in_progress=None):
-    return Traffic(rps, in_progress or [0.0] * len(rps))
+    return Traffic(rps, in_progress or [0.0] * len(rps), [math.nan] * len(rps))
 
 
 def test_a_minute_stays_active_for_ten_minutes_after_the_last_request():
@@ -26,9 +25,9 @@ def test_minutes_without_data_do_not_count_as_idle():
     assert idle_share(traffic(*[math.nan] * 50), 10) == 0.0
 
 
-def test_demand_counts_waiting_requests_when_a_copy_is_overloaded():
-    # The copy finishes at most 6 requests per second, but 48 are in progress: two copies' worth.
-    assert demand(6, 48, Capacity(rps=6, concurrent=24)) == 2
+@pytest.mark.parametrize("unknown, complete", [(10, True), (11, False), (100, False)])
+def test_a_deployment_is_new_until_nine_tenths_of_the_history_are_measured(unknown, complete):
+    assert traffic(*[math.nan] * unknown, *[0.0] * (100 - unknown)).complete is complete
 
 
 QUIET = traffic(*[1.0] * 41, *[0.0] * 59)  # idle in exactly half of the minutes
@@ -40,15 +39,15 @@ BUSY = traffic(*[1.0] * 100)
     [
         (QUIET, {}, "sleep_group"),
         (BUSY, {}, "warm_slice"),  # never idle, 1.1 GB fits a slice
-        (QUIET, {"needs_isolation": True}, "warm_slice"),
+        (QUIET, {"may_share": False}, "warm_slice"),
         (QUIET, {"engine": "other"}, "warm_slice"),
         (QUIET, {"weights_gb": 18.0, "accepted_wait_s": 1.7}, "warm_slice"),  # 18 GB out, 18 GB in, 20 GB/s: 1.8 s
         (QUIET, {"outage_accepted": False}, "warm_slice"),
-        (QUIET, {"capacity": Capacity(1, 16)}, "warm_slice"),  # its peak fills one copy
+        (QUIET, {"average_rps": 1}, "warm_slice"),  # its peak fills one copy
+        (QUIET, {"average_rps": 1, "copies": "auto"}, "sleep_group"),  # the scaler starts more
         (BUSY, {"weights_gb": 20.0}, "warm_slice"),  # half of the largest slice
         (BUSY, {"weights_gb": 20.1}, "dedicated"),
         (QUIET, {"gpus_per_copy": 2}, "dedicated"),
-        (traffic(), {"new": True}, "sleep_group"),
         (traffic(), {}, None),
         (QUIET, {"outage_accepted": None}, None),
     ],
@@ -67,7 +66,7 @@ def test_the_share_of_a_slice_for_the_weights_is_a_setting(company, deployments)
 
 
 def test_a_missing_input_that_cannot_change_the_tier_is_not_asked_for(company, deployments):
-    record = replace(deployments["search-rerank"], needs_isolation=True, capacity=None)
+    record = replace(deployments["search-rerank"], may_share=False, average_rps=None)
     suggestion = suggest_tier(record, QUIET, company.gpu_types[record.gpu_type], company.placement, LOAD)
     assert (suggestion.tier, suggestion.missing) == ("warm_slice", [])
     record = replace(record, weights_gb=None)

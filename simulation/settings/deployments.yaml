@@ -8,11 +8,10 @@ deployments:
     copies: auto
     serving_flags: ["--max-num-seqs", "8"]
     weights_gb: 65
-    needs_isolation: true
+    average_rps: 4  # 8 answers at a time, 2 s each
+    peak_to_average: 4
     outage_accepted: false
-    accepted_wait_s: 0
-    capacity: {rps: 4, concurrent: 16}
-    forecast_peak_rps: 16
+    accepted_wait_s: 5
     copy_start_s: 20
     priority: 1
 
@@ -27,17 +26,17 @@ deployments:
     sleep_groups: [small-1, small-2]
     awake_memory_gb: 50
     weights_gb: 8
-    needs_isolation: false
+    average_rps: 10
+    peak_to_average: 1
+    may_share: true
     outage_accepted: true
     accepted_wait_s: 5
-    capacity: {rps: 10, concurrent: 32}
-    forecast_peak_rps: 10
     copy_start_s: 10
 
   - {name: search-rerank, team: search, model: BAAI/bge-reranker-v2-m3, engine: vllm, gpu_type: small-80GB,
-     tier: sleep_group, sleep_groups: [small-1, small-2], awake_memory_gb: 30, weights_gb: 1.1, needs_isolation: false,
-     outage_accepted: true, accepted_wait_s: 5, capacity: {rps: 40, concurrent: 16},
+     tier: sleep_group, sleep_groups: [small-1, small-2], awake_memory_gb: 30, weights_gb: 1.1, may_share: true,
+     outage_accepted: true, accepted_wait_s: 5, average_rps: 40,
      warm_up: {path: /v1/rerank, body: {query: warm up, documents: [warm up]}}}
   - {name: docs-writer, team: docs, model: Qwen/Qwen3-14B, engine: vllm, gpu_type: small-80GB,
-     tier: sleep_group, sleep_groups: [small-2, small-1], awake_memory_gb: 40, weights_gb: 28, needs_isolation: false,
-     outage_accepted: true, accepted_wait_s: 5, capacity: {rps: 4, concurrent: 16}}
+     tier: sleep_group, sleep_groups: [small-2, small-1], awake_memory_gb: 40, weights_gb: 28, may_share: true,
+     outage_accepted: true, accepted_wait_s: 5, average_rps: 4}

@@ -6,6 +6,10 @@ prometheus:
   queries:
     requests_per_second: sum by (model_name) (rate(vllm:request_success_total[1m]))
     requests_in_progress: sum by (model_name) (vllm:num_requests_running + vllm:num_requests_waiting)
+    wait_in_copy_s: >-
+      sum by (model_name) (avg_over_time(vllm:num_requests_waiting[1m]))
+      / sum by (model_name) (rate(vllm:request_success_total[1m]))
+    copies: count by (model_name) (vllm:num_requests_running)
     gpu_utilization: avg by (Hostname, gpu) (DCGM_FI_DEV_GPU_UTIL) / 100
     gpu_memory_used_gb: avg by (Hostname, gpu) (DCGM_FI_DEV_FB_USED) / 1024
 
@@ -30,7 +34,7 @@ sleep_groups:  # 80 GB minus 3 members x 2 GB asleep: 74 GB of room, so two of t
   small-2: {machine: gpu-d, gpu: 0, ram_gb: 96}
 
 placement:
-  history_days: 0  # 14 on a real fleet: here, the scenarios' own traffic must not raise the floor
+  history_days: 0  # 7 on a real fleet: here, no deployment counts as new, so the scenarios' own traffic decides
 
 scaler:
   mode: act

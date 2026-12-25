@@ -66,7 +66,7 @@ def test_only_a_copy_of_tgs_can_be_stopped(machine):
     compose = ["docker", "compose", "-p", "tgs-old_4"]
     assert [command for command, _ in calls] == [
         [*compose, "logs", "--no-log-prefix", "--tail", "20"],
-        [*compose, "down", "--remove-orphans"],
+        [*compose, "down", "--remove-orphans", "--timeout", "30"],
     ]
     for request in ("stop old 7", "stop chat 4"):
         done, calls = machine(request, **answers)
@@ -102,7 +102,7 @@ def test_list_shows_the_copies_of_tgs_and_every_gpu_in_use(machine, tmp_path):
     [
         None, "deploy chat", "list extra", 'start chat "0', "start chat", "start chat 0 extra", "start other 0",
         "start chat 4", "start chat 0,4", "start chat 0,0", "start chat 5", "start chat 0; reboot",
-        "start chat $(id)", "stop chat", "route chat 24 http://gpu-a:9000",
+        "start chat $(id)", "stop chat", "route chat http://gpu-a:9000",
     ],
 )  # fmt: skip
 def test_a_request_that_machine_json_does_not_cover_runs_nothing(machine, request_):
@@ -133,22 +133,29 @@ def test_a_route_replaces_the_old_file_in_one_step(router, tmp_path):
     file = tmp_path / "routes" / "chat-large.copies.yaml"
     file.write_text("old")
     with file.open() as reader:  # as Traefik might, in the middle of a read
-        assert router("route chat-large 48 http://gpu-a:9000 http://gpu-b:9010").returncode == 0
+        assert router("route chat-large http://gpu-a:9000 http://gpu-b:9010").returncode == 0
         assert reader.read() == "old"
     http = json.loads(file.read_text())["http"]
     servers = http["services"]["chat-large-copies"]["loadBalancer"]["servers"]
     assert servers == [{"url": "http://gpu-a:9000"}, {"url": "http://gpu-b:9010"}]
-    assert http["middlewares"]["chat-large-limit"]["inFlightReq"]["amount"] == 48
     assert [path.name for path in file.parent.iterdir()] == [file.name]
+
+
+def test_the_route_of_a_deployment_that_machine_json_does_not_name_any_more_can_go(router, tmp_path):
+    files = [tmp_path / "routes" / name for name in ("old.copies.yaml", "old.yaml", "chat-large.copies.yaml")]
+    for file in files:
+        file.write_text("{}")
+    assert router("unroute old").returncode == 0 and router("unroute old").returncode == 0
+    assert [file.exists() for file in files] == [False, True, True]
 
 
 @pytest.mark.parametrize(
     "request_",
     [
-        "route other 24 http://gpu-a:9000", "route ../chat-large 24 http://gpu-a:9000", "route chat-large",
-        "route chat-large 0 http://gpu-a:9000", "route chat-large 24 http://elsewhere:9000",
-        "route chat-large 24 http://gpu-a:9000 http://elsewhere:9000", "list", "start chat 0",
-        "route chat-large 24 http://gpu-a:9000@elsewhere:80", "route chat-large 24 http://gpu-a:9000/path",
+        "route other http://gpu-a:9000", "route ../chat-large http://gpu-a:9000", "route",
+        "route chat-large http://elsewhere:9000", "route chat-large http://gpu-a:9000 http://elsewhere:9000",
+        "list", "start chat 0", "route chat-large http://gpu-a:9000@elsewhere:80",
+        "route chat-large http://gpu-a:9000/path", "unroute", "unroute ../machine.json", "unroute chat-large extra",
     ],
 )  # fmt: skip
 def test_a_router_takes_only_its_own_routes_to_its_own_machines(router, tmp_path, request_):

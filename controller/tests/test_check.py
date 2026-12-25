@@ -34,7 +34,8 @@ def problems(company, deployments, world, prometheus, tmp_path):
     return run
 
 
-SEARCH = {f"Prometheus: requests_{n}": "has no data for search-rerank" for n in ("per_second", "in_progress")}
+QUERIES = ("requests_per_second", "requests_in_progress", "wait_in_copy_s", "copies")
+SEARCH = {f"Prometheus: {name}": "has no data for search-rerank" for name in QUERIES}
 
 
 def test_each_connection_problem_is_named(problems, world):
@@ -67,7 +68,7 @@ def test_a_compose_file_of_a_team_only_has_to_be_there(company, deployments, pro
 
 def test_a_wrong_token_is_named(problems):
     found = problems(token="wrong")
-    assert len(found) == 4 and all("401" in problem for problem in found.values())
+    assert len(found) == 6 and all("401" in problem for problem in found.values())
 
 
 def test_what_runs_is_compared_with_the_records(problems, world):
@@ -75,7 +76,8 @@ def test_what_runs_is_compared_with_the_records(problems, world):
     world.add("gpu-d.internal", ("4",), deployment="old-model")
     assert problems() == SEARCH | {
         "chat-large: copies": "differ from its record: run `tgs apply chat-large`",
-        "copies without `copies` in a record": "still run, and nothing here stops them: old-model",
+        "copies without `copies` in a record": "still run: `tgs remove <name>` stops them, or add `copies` to the "
+        "record: old-model",
     }
 
 

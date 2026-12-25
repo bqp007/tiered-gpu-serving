@@ -34,7 +34,6 @@ class Route:
     """Where one Traefik instance sends a deployment's requests: its copies with devices of their own."""
 
     urls: frozenset[str]
-    limit: int | None = None  # requests in progress
     rule: str | None = None  # which requests are for the deployment
     max_body_bytes: int | None = None  # of a request
     sleeping: bool = False  # what these copies cannot take goes to its copies in sleep groups
@@ -69,8 +68,14 @@ def free_devices(company: Company, taken: Mapping[str, Collection[str]]) -> dict
 class SetRoute:
     deployment: str
     urls: tuple[str, ...]
-    limit: int
     reason: str
+
+
+@dataclass(frozen=True)
+class RemoveRoute:
+    """Of a deployment that is gone."""
+
+    deployment: str
 
 
 @dataclass(frozen=True)
@@ -89,4 +94,4 @@ class Stop:
     reason: str
 
 
-Action = SetRoute | Start | Stop
+Action = SetRoute | RemoveRoute | Start | Stop

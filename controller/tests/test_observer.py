@@ -36,7 +36,7 @@ def test_it_reads_copies_requests_and_free_devices(world, company, deployments):
         ("gpu-d", "A100-80GB"): (),
     }
     assert fleet.doubtful == {("gpu-b", "3")}
-    assert fleet.routes[0]["chat-large"].urls == {ready} and fleet.routes[0]["chat-large"].limit == 24
+    assert fleet.routes[0]["chat-large"].urls == {ready}
     assert fleet.sleeping == {"search-rerank", "chat-small"}
 
 
@@ -75,7 +75,7 @@ def test_how_long_a_silent_copy_is_waited_for(world, company, deployments, age_m
 
 def test_a_new_copy_that_never_serves_its_own_model_fails_and_frees_its_device(world, company, deployments):
     url = world.add("gpu-a.internal", age_minutes=20)
-    world.routes["router-1.internal"]["chat-small"] = ([url], 24)  # its route still names the reused port
+    world.routes["router-1.internal"]["chat-small"] = [url]  # its route still names the reused port
     world.answers_as = "another-model"
     observer = Observer(world.ask, world.get)
     observer.fleet(company, deployments, NOW)

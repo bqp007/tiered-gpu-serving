@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 
 from ..settings import Deployment, GpuType, Placement, Slice, Tier
@@ -50,25 +49,34 @@ def suggest_tier(deployment: Deployment, traffic: Traffic, gpu: GpuType, rule: P
 def _sleep_test(d: Deployment, traffic: Traffic, rule: Placement, load: float) -> list[Answer]:
     answers = [
         Answer("Runs on vLLM", d.engine == "vllm", d.engine),
-        _known("Shares a GPU with other teams", d.needs_isolation, "needs_isolation", lambda v: not v),
+        Answer("Its team lets it share a GPU", d.may_share, f"may_share: {'yes' if d.may_share else 'no'}"),
         _one_gpu(d),
     ]
-    idle_question, peak_question = f"Idle at least {rule.idle_share:.0%} of the time", "One copy serves the peak"
-    if d.new:
-        answers += [Answer(q, True, "new deployment, no history") for q in (idle_question, peak_question)]
-    elif not traffic.known_minutes:
-        answers += [Answer(q, None, "traffic history") for q in (idle_question, peak_question)]
-    else:
+    idle_question = f"Idle at least {rule.idle_share:.0%} of the time"
+    if traffic.known_minutes:
         idle = idle_share(traffic, rule.idle_after_minutes)
         answers.append(Answer(idle_question, idle >= rule.idle_share, f"idle {idle:.0%}"))
-        if d.capacity is None:
-            answers.append(Answer(peak_question, None, "capacity"))
-        else:
-            peak = max(v for v in traffic.demands(d.capacity) if not math.isnan(v))
-            answers.append(Answer(peak_question, peak < load, f"peak {peak:.0%} of one copy"))
+    else:
+        answers.append(Answer(idle_question, None, "traffic history"))
+    answers.append(_peak_answer(d, traffic, load))
     answers.append(_wake_answer(d, rule))
-    answers.append(_known("Accepts an outage", d.outage_accepted, "outage_accepted", bool))
+    outage = (
+        "outage_accepted" if d.outage_accepted is None else f"outage_accepted: {'yes' if d.outage_accepted else 'no'}"
+    )
+    answers.append(Answer("Accepts an outage", d.outage_accepted, outage))
     return answers
+
+
+def _peak_answer(d: Deployment, traffic: Traffic, load: float) -> Answer:
+    question = "One copy serves the peak"
+    if d.copies == "auto":
+        return Answer(question, True, "the scaler starts more copies")
+    if not traffic.known_minutes:
+        return Answer(question, None, "traffic history")
+    if d.average_rps is None:
+        return Answer(question, None, "average_rps")
+    peak = traffic.peak_rps / d.average_rps
+    return Answer(question, peak <= load, f"peak {peak:.0%} of one copy")
 
 
 def _wake_answer(d: Deployment, rule: Placement) -> Answer:
@@ -92,9 +100,3 @@ def _slice_test(d: Deployment, gpu: GpuType, rule: Placement) -> tuple[list[Answ
 
 def _one_gpu(d: Deployment) -> Answer:
     return Answer("One copy fits one GPU", d.gpus_per_copy == 1, f"{d.gpus_per_copy} GPUs per copy")
-
-
-def _known(question: str, value: bool | None, field: str, passes) -> Answer:
-    if value is None:
-        return Answer(question, None, field)
-    return Answer(question, passes(value), f"{field}: {'yes' if value else 'no'}")

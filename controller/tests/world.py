@@ -13,7 +13,7 @@ from tgs.settings import managed
 class World:
     def __init__(self, company, deployments, now=None):
         self.company, self.deployments, self.now = company, deployments, now or datetime.now(UTC)
-        self.files = machine_files(company, deployments, {n: "key" for n, d in deployments.items() if d.sleep_groups})
+        self.files = machine_files(company, deployments, {})
         self.settings = {
             address: json.loads(files["machine.json"])
             for address, files in self.files.items()
@@ -40,9 +40,9 @@ class World:
         self.copies[address].append(entry | {"started_at": started})
         return f"http://{address}:{port}"
 
-    def route_to(self, *urls, deployment="chat-large", limit=24):
+    def route_to(self, *urls, deployment="chat-large"):
         for routes in self.routes.values():
-            routes[deployment] = (list(urls), len(urls) * limit)
+            routes[deployment] = list(urls)
 
     def ask(self, user, address, request):
         if address in self.silent:
@@ -54,7 +54,9 @@ class World:
         self.requests.append((address, request))
         what, name, *rest = request.split()
         if what == "route":
-            self.routes[address][name] = (rest[1:], int(rest[0]))
+            self.routes[address][name] = rest
+        elif what == "unroute":
+            self.routes[address].pop(name, None)
         elif what == "start":
             self.add(address, tuple(rest[0].split(",")), name, age_minutes=0)
         else:
@@ -92,11 +94,10 @@ class World:
         return state
 
     def route_files(self, address):
-        """Those of `tgs files`, and those of tgs-machine, which fills in the servers and the limit."""
+        """Those of `tgs files`, and those of tgs-machine, which fills in the servers."""
         files = [yaml.safe_load(text) for name, text in self.files[address].items() if name.startswith("routes/")]
-        for name, (urls, limit) in self.routes[address].items():
+        for name, urls in self.routes[address].items():
             file = json.loads(json.dumps(self.settings[address]["routes"][name]))
             file["http"]["services"][f"{name}-copies"]["loadBalancer"]["servers"] = [{"url": url} for url in urls]
-            file["http"]["middlewares"][f"{name}-limit"]["inFlightReq"]["amount"] = limit
             files.append(file)
         return files

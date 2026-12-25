@@ -2,7 +2,7 @@
 // use are awake, the others sleep in system RAM.
 //
 // Its promise: a request reaches an awake member within the wait limit, or gets an error that says what to do.
-// HTTP 503 comes at once: ask another copy. HTTP 429 comes after the whole wait limit: the GPU is full.
+// HTTP 503 comes at once: ask another copy. HTTP 429 says that the wait would be, or was, longer than the limit.
 package main
 
 import (
@@ -14,30 +14,30 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
-
-// drainLimit is for the requests of a member that left the settings, or of all when the program stops.
-const drainLimit = 30 * time.Second
 
 // Settings is the file tgs-gpu.json, which `tgs files` writes.
 type Settings struct {
 	RoomMB  int            `json:"room_mb"` // GPU memory for awake members
 	Members []MemberConfig `json:"members"`
+
+	// From keys.json. By member, the SHA-256 of the keys that its clients may send. A key says which member a request is
+	// for.
+	Keys map[string][]string `json:"-"`
 }
 
 type MemberConfig struct {
-	Name    string   `json:"name"`
-	Command []string `json:"command"` // starts vLLM; the port is added
-	WarmUp  WarmUp   `json:"warm_up"`
-	StartS  float64  `json:"start_s"` // a server that does not answer by then is started again
-	Alone   bool     `json:"alone"`   // it has the GPU to itself: it never sleeps, and all requests are for it
-
-	// Only in a sleep group. The requests for a member that never sleeps have nothing to wait for.
-	Key      string  `json:"key"`       // says which member a request is for; the router adds it
-	MemoryMB int     `json:"memory_mb"` // held while awake
-	WaitS    float64 `json:"wait_s"`    // longest wait of a request for an awake server
+	Name          string   `json:"name"`
+	Command       []string `json:"command"` // starts vLLM; the port is added
+	WarmUp        WarmUp   `json:"warm_up"`
+	StartS        float64  `json:"start_s"`         // a server that does not answer by then is started again
+	WaitS         float64  `json:"wait_s"`          // longest wait of a request, for the GPU or inside a full server
+	RestartLimitS float64  `json:"restart_limit_s"` // for the answers in progress, when the server has to stop
+	Alone         bool     `json:"alone"`           // it has the GPU to itself, and never sleeps
+	MemoryMB      int      `json:"memory_mb"`       // held while awake; only in a sleep group
 }
 
 type WarmUp struct {
@@ -48,12 +48,13 @@ type WarmUp struct {
 func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
 
 func main() {
-	file := flag.String("settings", "/etc/tgs-gpu/tgs-gpu.json", "the members; a changed file is applied")
+	members := flag.String("settings", "/etc/tgs-gpu/tgs-gpu.json", "the members; a changed file is applied")
+	keys := flag.String("keys", "/etc/tgs-keys/keys.json", "the keys of the clients, as SHA-256; the same")
 	listen := flag.String("listen", ":8080", "requests, health and metrics")
 	flag.Parse()
 
 	group := &Group{}
-	if err := follow(*file, group); err != nil {
+	if err := follow(*members, *keys, group); err != nil {
 		log.Fatal(err)
 	}
 	server := &http.Server{Addr: *listen, Handler: handler(group)}
@@ -65,17 +66,16 @@ func main() {
 		}
 	}()
 	<-stopped.Done()
-	limit, cancel := context.WithTimeout(context.Background(), drainLimit)
-	defer cancel()
-	if err := server.Shutdown(limit); err != nil {
-		log.Printf("requests in progress are cut: %v", err)
-	}
+	go server.Shutdown(context.Background()) // takes no new connection
 	group.Stop()
+	lastParts, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	server.Shutdown(lastParts) // on their way to the clients
 }
 
-// follow applies the settings now and after each change of the file.
-func follow(file string, group *Group) error {
-	text, settings, err := read(file)
+// follow applies the settings now and after each change of a file.
+func follow(membersFile, keysFile string, group *Group) error {
+	text, settings, err := read(membersFile, keysFile)
 	if err != nil {
 		return err
 	}
@@ -83,7 +83,7 @@ func follow(file string, group *Group) error {
 	go func() {
 		for applied := text; ; {
 			time.Sleep(2 * time.Second)
-			text, settings, err := read(file)
+			text, settings, err := read(membersFile, keysFile)
 			if err != nil {
 				log.Printf("the settings stay as they are: %v", err)
 			} else if text != applied {
@@ -96,13 +96,18 @@ func follow(file string, group *Group) error {
 	return nil
 }
 
-func read(file string) (string, Settings, error) {
+func read(membersFile, keysFile string) (string, Settings, error) {
 	var settings Settings
-	text, err := os.ReadFile(file)
-	if err == nil {
-		err = json.Unmarshal(text, &settings)
+	members, err := os.ReadFile(membersFile)
+	if err != nil {
+		return "", settings, err
 	}
-	return string(text), settings, err
+	keys, err := os.ReadFile(keysFile)
+	if err != nil {
+		return "", settings, err
+	}
+	err = errors.Join(json.Unmarshal(members, &settings), json.Unmarshal(keys, &settings.Keys))
+	return string(members) + string(keys), settings, err
 }
 
 // handler passes on /v1/ only: vLLM's sleep calls stay inside.
@@ -117,9 +122,9 @@ func handler(group *Group) http.Handler {
 	mux.HandleFunc("GET /health/{member}", health)
 	mux.HandleFunc("GET /metrics", group.WriteMetrics)
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
-		member := group.WithKey(r.Header.Get("X-Sleep-Group-Key"))
+		member := group.WithKey(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 		if member == nil {
-			http.Error(w, "unknown key", http.StatusUnauthorized)
+			http.Error(w, "this key opens no model here: send Authorization: Bearer <key>", http.StatusUnauthorized)
 			return
 		}
 		turn, err := group.Enter(r.Context(), member, r.Header.Get("X-Tgs-If-Free") != "")

@@ -9,6 +9,11 @@ prometheus:
   queries:  # PromQL: change these when your exporters name things differently
     requests_per_second: sum by (model_name) (rate(vllm:request_success_total[1m]))
     requests_in_progress: sum by (model_name) (vllm:num_requests_running + vllm:num_requests_waiting)
+    # How long a request waits inside a copy before it runs: those that wait, divided by those that end per second.
+    wait_in_copy_s: >-
+      sum by (model_name) (avg_over_time(vllm:num_requests_waiting[1m]))
+      / sum by (model_name) (rate(vllm:request_success_total[1m]))
+    copies: count by (model_name) (vllm:num_requests_running)
     gpu_utilization: avg by (Hostname, gpu) (DCGM_FI_DEV_GPU_UTIL) / 100
     gpu_memory_used_gb: avg by (Hostname, gpu) (DCGM_FI_DEV_FB_USED) / 1024
 
@@ -46,6 +51,10 @@ sleep_groups:  # two on two machines hold each other's second copies: a failure 
 # image: tgs-gpu:v1            # these are the defaults
 # model_cache: /srv/hf-cache
 # first_port: 9000             # GPU 0 listens on 9000, GPU 3 on 9030, slice 1 of GPU 6 on 9061
+# max_restart_limit_s: 300     # the longest `restart_limit_s` that a record may have
+
+# placement:
+#   history_days: 7            # so long, all planned copies of a new deployment run. Also what the report looks back at
 
 scaler:
   mode: dry_run  # pause: the kill switch; dry_run: log only; act: start and stop copies

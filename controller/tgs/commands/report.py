@@ -3,19 +3,20 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from ..connections import prometheus
-from ..decisions.copies import copies_for, least_copies
+from ..decisions.copies import copies_for, least_copies, long_wait_s, planned_copies
 from ..decisions.tiers import Suggestion, suggest_tier
 from ..decisions.traffic import MINUTES_A_DAY, Traffic, active_minutes
 from ..settings import Company, Deployment, members_of, room_gb
 
 TIER_NAMES = {None: "not managed", "dedicated": "Dedicated", "warm_slice": "Warm slice", "sleep_group": "Sleep group"}
-HARDLY_USED = 0.1  # utilization of a GPU
+HARDLY_USED = 0.1  # of a GPU, or of the copies of a deployment
 
 
 @dataclass(frozen=True)
@@ -27,13 +28,28 @@ class Gpu:
 
 
 @dataclass(frozen=True)
-class Move:
+class Use:
+    """What a deployment holds, and what its traffic makes of it. nan: unknown."""
+
     deployment: Deployment
     traffic: Traffic
+    copies: float  # with devices of their own, on average
+    gpus: float  # that these copies hold: a slice is a part of one
+    used: float  # 0 to 1: the average traffic, in the copies' worth that the record states, of the copies held
+    full_minutes: int  # in which requests waited inside the copies: one serves less than its record says
+
+    @property
+    def unused_gpus(self) -> float:
+        return self.gpus * (1 - self.used)
+
+
+@dataclass(frozen=True)
+class Move:
+    deployment: Deployment
     suggestion: Suggestion
-    held_gb: float | None  # by all copies today; None: a field of the record is missing
-    peak_copies: int | None
-    freed_gb: float | None
+    held_gb: float  # by all copies today; nan: unknown
+    peak_copies: int | None  # None: a field of the record is missing
+    freed_gb: float
 
 
 @dataclass(frozen=True)
@@ -42,6 +58,7 @@ class Report:
     days_asked: int
     minutes_found: int
     gpus: list[Gpu]
+    uses: list[Use]  # those with the most unused GPUs first
     moves: list[Move]
     crowded_minutes: dict[str, tuple[int, int]]  # per sleep group: normally, and with the worst other machine lost
 
@@ -51,7 +68,8 @@ def write_report(company: Company, deployments: dict[str, Deployment], out: Path
     traffic = prometheus.traffic(company, deployments, now - timedelta(company.placement.history_days), now)
     out.mkdir(parents=True, exist_ok=True)
     path = out / "report.md"
-    path.write_text(render(build_report(company, deployments, traffic, read_gpus(company), now)))
+    copies = prometheus.average_copies(company, deployments)
+    path.write_text(render(build_report(company, deployments, traffic, copies, read_gpus(company), now)))
     return path
 
 
@@ -69,10 +87,17 @@ def read_gpus(company: Company) -> list[Gpu]:
 
 
 def build_report(
-    company: Company, deployments: dict[str, Deployment], traffic: dict[str, Traffic], gpus: list[Gpu], now: datetime
+    company: Company,
+    deployments: dict[str, Deployment],
+    traffic: dict[str, Traffic],
+    copies: Mapping[str, float],
+    gpus: list[Gpu],
+    now: datetime,
 ) -> Report:
-    moves = [_move(company, d, traffic[name]) for name, d in deployments.items()]
-    moves.sort(key=lambda m: (-(m.freed_gb or 0), m.deployment.name))
+    uses = [_use(company, d, traffic[name], copies.get(name, math.nan)) for name, d in deployments.items()]
+    uses.sort(key=lambda u: (-_known(u.unused_gpus), u.deployment.name))
+    moves = [_move(company, use) for use in uses]
+    moves.sort(key=lambda m: (-_known(m.freed_gb), m.deployment.name))
     days = company.placement.history_days
     return Report(
         now=now,
@@ -80,28 +105,49 @@ def build_report(
         # A suggestion is as good as the history behind it.
         minutes_found=min([days * MINUTES_A_DAY, *(traffic[name].known_minutes for name in deployments)]),
         gpus=gpus,
+        uses=uses,
         moves=moves,
         crowded_minutes={name: _crowded_minutes(company, deployments, name, traffic) for name in company.sleep_groups},
     )
 
 
-def _move(company: Company, d: Deployment, traffic: Traffic) -> Move:
-    load = company.scaler.add_at_load
-    suggestion = suggest_tier(d, traffic, company.gpu_types[d.gpu_type], company.placement, load)
+def _use(company: Company, d: Deployment, traffic: Traffic, copies: float) -> Use:
+    used = math.nan
+    if d.average_rps and traffic.known_minutes and copies > 0:
+        used = min(1.0, traffic.average_rps / d.average_rps / copies)
+    gpus = copies * _copy_gb(company, d) / company.gpu_types[d.gpu_type].memory_gb
+    full_minutes = sum(wait > long_wait_s(company, d) for wait in traffic.wait_s)
+    return Use(d, traffic, copies, gpus, used, full_minutes)
+
+
+def _copy_gb(company: Company, d: Deployment) -> float:
+    """GPU memory that nobody else can use. Without a measured value, the whole devices of a copy."""
+    gpu = company.gpu_types[d.gpu_type]
+    if d.gpu_memory_gb is not None:
+        return d.gpu_memory_gb
+    if d.tier == "warm_slice":
+        return next(s.memory_gb for s in gpu.slices if s.profile == d.slice)
+    return d.gpus_per_copy * gpu.memory_gb
+
+
+def _move(company: Company, use: Use) -> Move:
+    d, load = use.deployment, company.scaler.add_at_load
+    suggestion = suggest_tier(d, use.traffic, company.gpu_types[d.gpu_type], company.placement, load)
     peak_copies = None
-    if d.capacity is not None:
-        highest = max((v for v in traffic.demands(d.capacity) if not math.isnan(v)), default=0.0)
-        peak_copies = max(least_copies(d), copies_for(highest, load))
-    held = None if d.gpu_memory_gb is None else len(d.placed_on) * d.gpu_memory_gb
-    kept = None
+    if d.average_rps:
+        peak_copies = max(least_copies(d), copies_for(use.traffic.peak_rps / d.average_rps, load))
+    held, kept = use.copies * _copy_gb(company, d), math.nan
     if suggestion.tier == "dedicated":
         kept = held
     elif suggestion.tier == "sleep_group":
         kept = 2 * company.placement.sleeping_memory_gb  # its main and its second copy
     elif suggestion.slice is not None and peak_copies is not None:
         kept = peak_copies * suggestion.slice.memory_gb
-    freed = None if held is None or kept is None else max(0.0, held - kept)
-    return Move(d, traffic, suggestion, held, peak_copies, freed)
+    return Move(d, suggestion, held, peak_copies, freed_gb=max(held - kept, 0.0))  # nan stays: 0 is not above it
+
+
+def _known(value: float) -> float:
+    return 0.0 if math.isnan(value) else value
 
 
 def _crowded_minutes(
@@ -142,10 +188,25 @@ def render(report: Report) -> str:
             ["Machine", "GPU", "Utilization", "Memory used"],
             [[g.machine, g.number, _percent(g.utilization), _gb(g.memory_gb)] for g in report.gpus],
         ),
+        "## GPUs by team",
+        *_table(
+            ["Team", "GPUs held", "Unused", f"Under {_percent(HARDLY_USED)} used", "Of these, may share a GPU"],
+            _team_rows(report.uses),
+        ),
+        "Unused is what the average traffic leaves free on the GPUs that the copies hold.",
+        "",
+        "## The plan and the traffic",
+        *_table(
+            ["Deployment", "Team", "Copies planned", "Copies held", "GPUs held", "Used", "Average RPS planned",
+             "Average RPS", "Peak RPS planned", "Peak RPS", "Minutes with full copies", "May share"],
+            [_use_row(use) for use in report.uses],
+        ),
+        "In a minute with full copies, requests waited inside them. Many such minutes below the planned peak: one copy "
+        "serves less than its record says, and needs a larger device.",
+        "",
         "## Suggested moves",
         *_table(
-            ["Deployment", "Team", "Average RPS", "Peak RPS", "Peak over forecast", "Copies today",
-             "Copies for the peak", "Memory held", "Tier", "Suggested", "Frees", "Answer"],
+            ["Deployment", "Team", "Tier", "Suggested", "Copies for the peak", "Memory held", "Frees", "Answer"],
             [_move_row(move) for move in report.moves],
         ),
         "Why:",
@@ -172,15 +233,36 @@ def render(report: Report) -> str:
     return "\n".join(lines)
 
 
+def _team_rows(uses: list[Use]) -> list[list[object]]:
+    teams: dict[str, list[Use]] = defaultdict(list)
+    for use in uses:
+        teams[use.deployment.team].append(use)
+    rows = []
+    for team, own in teams.items():
+        hardly_used = [use.deployment for use in own if use.used < HARDLY_USED]
+        rows.append([
+            team, f"{sum(_known(use.gpus) for use in own):.1f}", f"{sum(_known(use.unused_gpus) for use in own):.1f}",
+            ", ".join(d.name for d in hardly_used), ", ".join(d.name for d in hardly_used if d.may_share),
+        ])  # fmt: skip
+    return sorted(rows, key=lambda row: -float(row[2]))
+
+
+def _use_row(use: Use) -> list[object]:
+    d, traffic = use.deployment, use.traffic
+    planned = d.peak_to_average is not None
+    peak = d.average_rps * d.peak_to_average if planned and d.average_rps else math.nan
+    return [
+        d.name, d.team, planned_copies(d) if planned else "unknown", _number(use.copies, 1), _number(use.gpus, 1),
+        _percent(use.used), _number(d.average_rps), _number(traffic.average_rps), _number(peak),
+        _number(traffic.peak_rps), use.full_minutes, "yes" if d.may_share else "no",
+    ]  # fmt: skip
+
+
 def _move_row(move: Move) -> list[object]:
     d, tier = move.deployment, move.suggestion.tier
-    over = "unknown"
-    if d.forecast_peak_rps:
-        over = _percent(move.traffic.peak_rps / d.forecast_peak_rps)
     return [
-        d.name, d.team, f"{move.traffic.average_rps:.2f}", f"{move.traffic.peak_rps:.2f}", over, len(d.placed_on),
-        "unknown" if move.peak_copies is None else move.peak_copies, _gb(move.held_gb), TIER_NAMES[d.tier],
-        "unknown" if tier is None else TIER_NAMES[tier], _gb(move.freed_gb),
+        d.name, d.team, TIER_NAMES[d.tier], "unknown" if tier is None else TIER_NAMES[tier],
+        "unknown" if move.peak_copies is None else move.peak_copies, _gb(move.held_gb), _gb(move.freed_gb),
         "accept / decline" if tier not in (None, d.tier) else "",
     ]  # fmt: skip
 
@@ -193,5 +275,9 @@ def _percent(value: float) -> str:
     return "unknown" if math.isnan(value) else f"{value:.0%}"
 
 
-def _gb(value: float | None) -> str:
-    return "unknown" if value is None or math.isnan(value) else f"{value:.1f} GB"
+def _number(value: float | None, digits: int = 2) -> str:
+    return "unknown" if value is None or math.isnan(value) else f"{value:.{digits}f}"
+
+
+def _gb(value: float) -> str:
+    return "unknown" if math.isnan(value) else f"{value:.1f} GB"

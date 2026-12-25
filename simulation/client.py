@@ -1,4 +1,4 @@
-"""The users. Like real clients, they know only the shared address and the deployment's name.
+"""The users. Like real clients, they know only the shared address, the deployment's name and its key.
 
     python3 client.py                             follow traffic.json: requests per second of each deployment
     python3 client.py DEPLOYMENT COUNT HOLD_S     so many requests at once, each with an answer of HOLD_S seconds
@@ -28,7 +28,7 @@ def ask(deployment: str, **options: float) -> tuple[int | str, float | None]:
     path, host = PATHS.get(deployment, "/v1/completions"), f"{deployment}.models.test"
     connection = http.client.HTTPConnection(ADDRESS, timeout=120)
     try:
-        connection.request("POST", path, request, {"Host": host})
+        connection.request("POST", path, request, {"Host": host, "Authorization": f"Bearer {key(deployment)}"})
         answer = connection.getresponse()
         while part := answer.read1():
             first = first or time.time() - began
@@ -38,6 +38,15 @@ def ask(deployment: str, **options: float) -> tuple[int | str, float | None]:
         return "cut" if body else type(error).__name__, first
     finally:
         connection.close()
+
+
+def key(deployment: str) -> str:
+    """A deployment that left and came back has a new one."""
+    while True:
+        try:
+            return json.loads((STATE / "files/keys.json").read_text()).get(deployment, ["none"])[0]
+        except ValueError:  # half written
+            time.sleep(0.01)
 
 
 def ask_and_log(deployment: str) -> None:

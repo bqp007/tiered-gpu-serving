@@ -6,6 +6,8 @@ import json
 import os
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 import threading
 import time
@@ -20,11 +22,12 @@ import pytest
 from tgs.commands.files import machine_files
 from tgs.connections.observer import http_get, traefik_state
 from tgs.connections.routes import healthy_urls, read, wanted
-from tgs.settings import Capacity, Machine, SleepGroup
+from tgs.settings import Machine, SleepGroup
 
 IMAGE = "traefik:v3.8.3"  # as in router/compose.yaml
+PORTS = ("80", "443", "8080")
 SCRIPT = Path(__file__).parents[2] / "controller/tgs-machine"
-STATIC = Path(__file__).parent.parent / "traefik.yaml"
+FOLDER = Path(__file__).parent.parent
 
 
 def _docker(*args):
@@ -48,8 +51,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         size = len(self.rfile.read(int(self.headers.get("Content-Length", 0))))
         time.sleep(self.server.delay_s)
-        keys = [self.headers[name] for name in ("X-Sleep-Group-Key", "Authorization")]
-        answer = {"copy": self.server.server_port, "keys": keys, "size": size}
+        answer = {"copy": self.server.server_port, "key": self.headers["Authorization"], "size": size}
         body = json.dumps(answer).encode()
         status = 503 if self.server.busy and self.headers["X-Tgs-If-Free"] else self.server.status
         self.server.answers.append(status)
@@ -81,17 +83,29 @@ def backends():
 
 @pytest.fixture
 def traefik(tmp_path):
-    routes = tmp_path / "routes"
-    routes.mkdir()
-    mounts = ["-v", f"{STATIC}:/etc/traefik/traefik.yaml:ro", "-v", f"{routes}:/etc/traefik/routes:ro"]
-    publish = ["-p", "127.0.0.1::80", "-p", "127.0.0.1::8080"]
+    routes, certificates = tmp_path / "routes", tmp_path / "certificates"
+    mounts = ["-v", f"{FOLDER / 'traefik.yaml'}:/etc/traefik/traefik.yaml:ro"]
+    for folder in (routes, certificates):
+        folder.mkdir()
+        mounts += ["-v", f"{folder}:/etc/traefik/{folder.name}:ro"]
+    make_certificate(certificates)
+    shutil.copy(FOLDER / "certificate.example.yaml", routes / "certificate.yaml")
+    publish = [word for port in PORTS for word in ("-p", f"127.0.0.1::{port}")]
     host = "--add-host=host.docker.internal:host-gateway"  # Docker on Linux does not know this name by itself
     started = _docker("run", "-d", "--rm", *publish, host, *mounts, IMAGE)
     assert started.returncode == 0, started.stderr
     container = started.stdout.strip()
-    ports = [_docker("port", container, port).stdout.strip().rsplit(":", 1)[1] for port in ("80", "8080")]
-    yield routes, *(f"http://127.0.0.1:{port}" for port in ports)
+    ports = [_docker("port", container, port).stdout.strip().rsplit(":", 1)[1] for port in PORTS]
+    yield tuple(f"127.0.0.1:{port}" for port in ports)
     _docker("stop", "-t", "1", container)
+
+
+def make_certificate(folder):
+    """For any deployment, signed by itself."""
+    files = ["-keyout", folder / "router.key", "-out", folder / "router.crt"]
+    name = ["-subj", "/CN=tgs", "-addext", "subjectAltName=DNS:*.models.test"]
+    command = ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", *files, *name]
+    subprocess.run(command, check=True, capture_output=True)
 
 
 def state(api):
@@ -122,7 +136,8 @@ def url_of(server):
 def router(traefik, backends, company, deployments, tmp_path):
     """The first two backends are two sleep groups, the third one is a copy of its own.
     `small` sleeps only, `alone` has no sleeping copy, `both` has both."""
-    routes, web, api = traefik
+    web, secure, api = traefik
+    web, api = f"http://{web}", f"http://{api}"
     company = replace(
         company,
         machines={"one": Machine("host.docker.internal", "A100-80GB", 3, dedicated_gpus=(2,))},
@@ -131,14 +146,12 @@ def router(traefik, backends, company, deployments, tmp_path):
         sleep_groups={"one": SleepGroup("one", 0, 96), "two": SleepGroup("one", 1, 96)},
     )
     record = replace(deployments["chat-small"], name="small", copies=None, sleep_groups=("one", "two"))
-    record = replace(record, capacity=Capacity(10, 2))
     records = {
         "small": record,
         "alone": replace(record, name="alone", tier="dedicated", copies=1, sleep_groups=()),
         "both": replace(record, name="both", tier="dedicated", copies=1),
     }
-    keys = {name: f"sk-{name}" for name in ("small", "both")}
-    files = machine_files(company, records, keys)["router-1.internal"]
+    files = machine_files(company, records, {})["router-1.internal"]
     (tmp_path / "machine.json").write_text(files.pop("machine.json"))
     for file, content in files.items():
         (tmp_path / file).write_text(content)
@@ -147,19 +160,30 @@ def router(traefik, backends, company, deployments, tmp_path):
     class Router:
         servers = backends
 
-        def set_route(self, name, limit, *urls):
+        def request(self, *words):
             """With the real tgs-machine."""
-            env = os.environ | {
-                "TGS_FOLDER": str(tmp_path),
-                "SSH_ORIGINAL_COMMAND": " ".join(["route", name, str(limit), *urls]),
-            }
+            env = os.environ | {"TGS_FOLDER": str(tmp_path), "SSH_ORIGINAL_COMMAND": " ".join(words)}
             subprocess.run([SCRIPT], env=env, check=True, capture_output=True)
-            route = wanted(company, records[name], urls, limit)
+
+        def set_route(self, name, *urls):
+            self.request("route", name, *urls)
+            route = wanted(company, records[name], urls)
             wait_for(lambda: read(state(api)).get(name) == route)  # else the scaler would write it each minute
             wait_for(lambda: set(urls) <= healthy_urls(state(api)))
 
         def ask(self, name, path="/v1/completions", **options):
             return post(web, f"{name}.models.test", path, **options)
+
+        def ask_with_tls(self, name):
+            """As a client that knows our certificate only. It checks the host name, too."""
+            trust = ssl.create_default_context(cafile=tmp_path / "certificates/router.crt")
+            host, port = secure.split(":")
+            with socket.create_connection((host, port), timeout=10) as plain:
+                client = http.client.HTTPConnection(f"{name}.models.test")
+                client.sock = trust.wrap_socket(plain, server_hostname=f"{name}.models.test")
+                client.request("POST", "/v1/completions", b"{}", {"Authorization": "Bearer client"})
+                answer = client.getresponse()
+                return answer.status, json.load(answer)
 
         def ask_at_once(self, name, count):
             with ThreadPoolExecutor(count) as pool:
@@ -182,24 +206,40 @@ def router(traefik, backends, company, deployments, tmp_path):
     return Router()
 
 
-def test_traefik_follows_the_route_and_answers_the_excess_with_429(router):
+def test_traefik_follows_the_route_until_it_goes(router):
     one, _, own = router.servers
-    router.set_route("alone", 2, url_of(own))
-    assert router.ask("alone")[1]["copy"] == own.server_port
+    router.set_route("alone", url_of(own))
+    status, answer = router.ask("alone")
+    assert (status, answer["copy"], answer["key"]) == (200, own.server_port, "Bearer client")  # tgs-gpu checks it
     assert router.ask("alone", "/sleep")[0] == 404  # vLLM's own calls are not reachable
     assert router.ask("other")[0] == 404
-    own.delay_s = 1
-    assert router.ask_at_once("alone", 6) == [200, 200, 429, 429, 429, 429]
 
-    router.set_route("alone", 2, url_of(one))
+    router.set_route("alone", url_of(one))
     assert router.ask("alone")[1]["copy"] == one.server_port
-    router.set_route("alone", 2)  # no copy is left
+    router.set_route("alone")  # no copy is left
     assert router.ask("alone")[0] == 503
+    router.request("unroute", "alone")
+    wait_for(lambda: router.ask("alone")[0] == 404)
+
+
+def test_a_client_can_use_https_with_our_certificate(router):
+    status, answer = router.ask_with_tls("small")
+    assert (status, answer["key"]) == (200, "Bearer client")
+
+
+def test_a_full_copy_passes_a_request_on_and_429_reaches_the_client_when_all_are_full(router):
+    one, _, own = router.servers
+    router.set_route("alone", url_of(one), url_of(own))
+    one.status = 429
+    assert router.ask_at_once("alone", 6) == [200] * 6
+    own.status = 429
+    status, headers = router.ask("alone")
+    assert status == 429 and headers["Retry-After"] == "5"
 
 
 def test_a_failed_request_goes_to_another_copy(router):
     one, _, own = router.servers
-    router.set_route("alone", 9, url_of(one), url_of(own))
+    router.set_route("alone", url_of(one), url_of(own))
     one.status, one.health = 502, 503  # requests fail at once, and Traefik's next health check notices it
     assert router.ask_at_once("alone", 6) == [200] * 6
     assert 502 in one.answers
@@ -209,7 +249,7 @@ def test_the_second_copy_answers_when_the_main_copy_cannot(router):
     main, second, _ = router.servers
     status, answer = router.ask("small")
     assert status == 200 and answer["copy"] == main.server_port
-    assert answer["keys"] == ["sk-small", "Bearer client"]  # the client's own key is for vLLM
+    assert answer["key"] == "Bearer client"
     for main.status in (500, 502, 503):
         status, answer = router.ask("small", body=b"x" * 900_000)
         assert status == 200 and answer["copy"] == second.server_port and answer["size"] == 900_000
@@ -226,7 +266,7 @@ def test_the_second_copy_answers_when_the_main_copy_cannot(router):
 
 
 def test_a_request_takes_the_memory_of_its_own_body_and_one_above_the_limit_is_refused(router):
-    router.set_route("alone", 9, url_of(router.servers[2]))
+    router.set_route("alone", url_of(router.servers[2]))
     before = router.memory_taken()
     for name in ("alone", "small"):
         assert router.ask_at_once(name, 9) == [200] * 9
@@ -255,11 +295,9 @@ def test_a_copy_whose_health_check_fails_is_not_asked(router):
 
 def test_a_sleeping_copy_takes_what_the_copies_with_a_gpu_cannot(router):
     main, _, own = router.servers
-    router.set_route("both", 1, url_of(own))
+    router.set_route("both", url_of(own))
     assert router.ask("both")[1]["copy"] == own.server_port
-    own.delay_s = 1
-    assert router.ask_at_once("both", 3) == [200, 200, 200] and main.answers.count(200) == 2  # above the limit
-    own.delay_s, own.status = 0, 503
-    assert router.ask("both")[1]["copy"] == main.server_port
-    router.set_route("both", 1)  # no copy is left
+    for own.status in (429, 503):
+        assert router.ask("both")[1]["copy"] == main.server_port
+    router.set_route("both")  # no copy is left
     assert router.ask("both")[1]["copy"] == main.server_port

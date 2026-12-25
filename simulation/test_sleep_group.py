@@ -11,7 +11,7 @@ MEMBERS = ("search-rerank", "chat-small", "docs-writer")
 GROUPS = {"gpu-c": "small-1", "gpu-d": "small-2"}
 ACCEPTED_WAIT_S = 5  # of each one, in settings/deployments.yaml
 ONE_GPU_REFUSES = 0.01  # at most: all three members then share one GPU, on which two fit
-SETTLE_S = 8  # the client's requests end, and Traefik's health checks come round
+SETTLE_S = 11  # the client's requests end, and Traefik's health checks come round
 
 
 def status(simulation, method: str, url: str, *options: str) -> int:
@@ -131,16 +131,11 @@ def test_without_any_copy_the_answer_is_503_at_once(simulation):
 def test_a_member_leaves_and_joins_while_the_others_go_on(simulation, requests_since):
     simulation.traffic(chat_small=0)
     began = time.time()
-    records = STATE / "settings/deployments.yaml"
-    before = records.read_text()
-    first, member, *others = before.split("  - name: ")[1:]
-    assert member.startswith("chat-small")
-    rest = member[member.index("  - {") :]
-    records.write_text(f"deployments:\n  - name: {first}{rest}")
+    before = simulation.delete_record("chat-small")
     simulation.copy_files()
     simulation.wait("chat-small has left", lambda: simulation.ask("chat-small") == 404)
     time.sleep(5)
-    records.write_text(before)
+    (STATE / "settings/deployments.yaml").write_text(before)
     for machine in GROUPS:  # one after the other: a load can take room that awake members need
         simulation.copy_files(machine)
         simulation.wait(f"it has loaded on {machine}", lambda m=machine: ready(simulation, m))
@@ -158,16 +153,15 @@ def test_only_the_api_of_the_models_is_reachable(simulation):
     assert status(simulation, "GET", f"{router}/v1/models", "-H", "Host: unknown.models.test") == 404
 
     # Past the router, straight to the group.
-    settings = json.loads(simulation.on("gpu-d", "cat", f"{FOLDER}/sleep-groups/small-2/tgs-gpu.json"))
-    keys = {member["name"]: member["key"] for member in settings["members"]}
+    keys = json.loads(simulation.on("client", "cat", "/state/files/keys.json"))
 
     def ask_docs_writer(*key: str) -> int:
         return status(simulation, "POST", "http://gpu-d:9000/v1/completions", *key, "-d", '{"model": "docs-writer"}')
 
     assert ask_docs_writer() == 401
-    assert ask_docs_writer("-H", "X-Sleep-Group-Key: wrong") == 401
-    assert ask_docs_writer("-H", f"X-Sleep-Group-Key: {keys['chat-small']}") == 404
-    assert ask_docs_writer("-H", f"X-Sleep-Group-Key: {keys['docs-writer']}") == 200
+    assert ask_docs_writer("-H", "Authorization: Bearer wrong") == 401
+    assert ask_docs_writer("-H", f"Authorization: Bearer {keys['chat-small'][0]}") == 404
+    assert ask_docs_writer("-H", f"Authorization: Bearer {keys['docs-writer'][0]}") == 200
 
 
 def test_the_ssh_key_can_do_nothing_but_its_requests(simulation):
@@ -181,7 +175,7 @@ def test_the_ssh_key_can_do_nothing_but_its_requests(simulation):
     for request in ("cat /etc/shadow", "sh", "list; id", "start chat-large 7", "start other-model 0", ""):
         answer = ssh("tgs@gpu-a", request)
         assert "tgs-machine: " in answer and "uid=" not in answer and "root:" not in answer, answer
-    assert "tgs-machine: " in ssh("tgs@router-1", "route chat-large 8 http://elsewhere.example:80")
+    assert "tgs-machine: " in ssh("tgs@router-1", "route chat-large http://elsewhere.example:80")
     assert "forwarding" in ssh("-N", "-o", "ExitOnForwardFailure=yes", "-R", "9999:localhost:22", "tgs@gpu-a")
 
 

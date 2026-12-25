@@ -6,26 +6,30 @@ import hashlib
 import json
 import secrets
 from collections import defaultdict
+from collections.abc import Sequence
 from pathlib import Path
 
 import yaml
 
 from ..connections import routes
-from ..settings import Company, Deployment, ManagedDeployment, device_kind, managed, members_of, room_gb
+from ..settings import Company, Deployment, ManagedDeployment, device_kind, load_keys, managed, members_of, room_gb
 
 FOLDER = "/etc/tiered-gpu-serving"  # on each machine
-# In the container, tgs-gpu reads its settings here and listens on this port: the defaults in gpu-proxy/main.go.
+# In the container, tgs-gpu reads its files here and listens on this port: the defaults in gpu-proxy/main.go.
 SETTINGS = Path("/etc/tgs-gpu/tgs-gpu.json")
+KEYS = Path("/etc/tgs-keys/keys.json")
 PORT = 8080
+Keys = dict[str, tuple[str, ...]]  # by deployment: each of them opens it
 
 
 def write_files(company: Company, deployments: dict[str, Deployment], out: Path) -> list[Path]:
-    """Readable by their owner only: many have keys."""
-    keys = _keys(out / "keys.json", sorted(name for name, d in deployments.items() if d.sleep_groups))
+    """Readable by their owner only: the keys of the clients are in keys.json, and stay on this machine."""
+    keys = _keys(out / "keys.json", deployments)
     contents = {out / "keys.json": json.dumps(keys, indent=2)}
     for address, files in machine_files(company, deployments, keys).items():
         contents |= {out / address / file: content for file, content in files.items()}
-    for file in ("machine.json", "deployments/*", "routes/*", "sleep-groups/*/*"):  # of what has left the settings
+    # Of what has left the settings:
+    for file in ("machine.json", "keys/*", "deployments/*", "routes/*", "sleep-groups/*/*"):
         for path in set(out.glob(f"*/{file}")) - set(contents):
             path.unlink()
     for path, content in contents.items():
@@ -36,11 +40,14 @@ def write_files(company: Company, deployments: dict[str, Deployment], out: Path)
     return sorted(contents)
 
 
-def machine_files(
-    company: Company, deployments: dict[str, Deployment], keys: dict[str, str]
-) -> dict[str, dict[str, str]]:
+def machine_files(company: Company, deployments: dict[str, Deployment], keys: Keys) -> dict[str, dict[str, str]]:
     """By the address of the machine: file and content."""
     files: dict[str, dict[str, str]] = defaultdict(dict)
+    hashes = {name: [hashlib.sha256(key.encode()).hexdigest() for key in values] for name, values in keys.items()}
+    with_a_group = {group.machine for group in company.sleep_groups.values()}
+    for name, machine in company.machines.items():
+        if machine.devices or name in with_a_group:
+            files[machine.address]["keys/keys.json"] = _json(hashes)
     for address, settings in machine_settings(company, deployments).items():
         files[address]["machine.json"] = _json(settings)
         for name, file in settings.get("compose_files", {}).items():
@@ -49,11 +56,11 @@ def machine_files(
     for name, group in company.sleep_groups.items():
         folder = files[company.machines[group.machine].address]  # also without members, so that the last one can leave
         folder[f"sleep-groups/{name}/compose.yaml"] = _yaml(_group_compose(company, name))
-        folder[f"sleep-groups/{name}/tgs-gpu.json"] = _json(_group_settings(company, name, deployments, keys))
+        folder[f"sleep-groups/{name}/tgs-gpu.json"] = _json(_group_settings(company, name, deployments))
     for instance in company.router.instances if company.router else ():
-        for name, key in keys.items():
-            route = routes.to_sleeping_copies(company, deployments[name], key)
-            files[instance.address][f"routes/{name}.yaml"] = _yaml(route)
+        for name, d in deployments.items():
+            if d.sleep_groups:
+                files[instance.address][f"routes/{name}.yaml"] = _yaml(routes.to_sleeping_copies(company, d))
     return files
 
 
@@ -92,7 +99,7 @@ def version(compose_file: str) -> str:
 
 def copy_compose_file(company: Company, d: ManagedDeployment) -> str:
     """For each copy with devices of its own. tgs-machine sets the TGS_ variables."""
-    settings = {"members": [_member(company, d, vllm_command(d)) | {"alone": True}]}
+    settings = {"members": [_member(company, d) | {"alone": True}]}
     service = _container(company, "${TGS_DEVICES}", "${TGS_PORT}") | {
         "labels": {f"tgs.{name}": f"${{TGS_{name.upper()}}}" for name in ("deployment", "version", "devices", "port")},
         "configs": [{"source": "settings", "target": str(SETTINGS)}],
@@ -114,30 +121,36 @@ def _container(company: Company, devices: str, port: str) -> dict:
         "image": company.image,
         "init": True,  # reaps vLLM's engine processes
         "restart": "unless-stopped",
-        "stop_grace_period": "40s",  # requests in progress have 30 s to end
+        # tgs-gpu ends earlier: each of its servers has the restart limit of its deployment.
+        "stop_grace_period": f"{company.max_restart_limit_s + 10:.0f}s",
         "shm_size": "8gb",  # through it, vLLM's processes exchange data; Docker gives 64 MB
         "runtime": "nvidia",
         "environment": {"NVIDIA_VISIBLE_DEVICES": devices},
         "env_file": [{"path": f"{FOLDER}/.env", "required": False}],  # HF_TOKEN, for private or licensed models
         "ports": [f"{port}:{PORT}"],
-        "volumes": [f"{company.model_cache}:/root/.cache/huggingface"],
+        "volumes": [f"{company.model_cache}:/root/.cache/huggingface", f"{FOLDER}/keys:{KEYS.parent}:ro"],
     }
 
 
-def _group_settings(company: Company, name: str, deployments: dict[str, Deployment], keys: dict[str, str]) -> dict:
+def _group_settings(company: Company, name: str, deployments: dict[str, Deployment]) -> dict:
     members = [
-        _member(company, d, vllm_command(d) + _sleep_flags(d, company.gpu_memory_gb(name)))
-        | {"key": keys[d.name], "memory_mb": round(d.awake_memory_gb * 1000), "wait_s": d.accepted_wait_s}
+        _member(company, d, _sleep_flags(d, company.gpu_memory_gb(name)))
+        | {"memory_mb": round(d.awake_memory_gb * 1000)}
         for d in members_of(name, deployments)
     ]
     return {"room_mb": round(room_gb(company, name, deployments) * 1000), "members": members}
 
 
-def _member(company: Company, d: Deployment, command: list[str]) -> dict:
+def _member(company: Company, d: Deployment, more_flags: Sequence[str] = ()) -> dict:
     """What gpu-proxy/main.go reads as MemberConfig."""
-    warm_up = {"path": d.warm_up.path, "body": d.warm_up.body | {"model": d.name}}
-    start_s = company.scaler.start_timeout_minutes * 60
-    return {"name": d.name, "command": command, "warm_up": warm_up, "start_s": start_s}
+    return {
+        "name": d.name,
+        "command": [*vllm_command(d), *more_flags],
+        "warm_up": {"path": d.warm_up.path, "body": d.warm_up.body | {"model": d.name}},
+        "start_s": company.scaler.start_timeout_minutes * 60,
+        "wait_s": d.accepted_wait_s,
+        "restart_limit_s": d.restart_limit_s,
+    }
 
 
 def vllm_command(d: Deployment) -> list[str]:
@@ -146,7 +159,7 @@ def vllm_command(d: Deployment) -> list[str]:
     option = "--served-model-name"
     flags, names = [], [d.model]
     for flag in d.serving_flags:
-        flags += flag.split("=", 1) if flag.startswith((f"{option}=", "--api-key=")) else [flag]
+        flags += flag.split("=", 1) if flag.startswith(f"{option}=") else [flag]
     if option in flags:
         start = flags.index(option)
         end = next((i for i in range(start + 1, len(flags)) if flags[i].startswith("--")), len(flags))
@@ -165,10 +178,13 @@ def _sleep_flags(d: Deployment, gpu_memory_gb: float) -> list[str]:
     ]  # fmt: skip
 
 
-def _keys(path: Path, names: list[str]) -> dict[str, str]:
-    """One key per deployment, the same in both of its groups. A key stays when the files are written again."""
-    known = json.loads(path.read_text()) if path.exists() else {}
-    return {name: known.get(name) or f"sk-{secrets.token_hex(24)}" for name in names}
+def _keys(path: Path, deployments: dict[str, Deployment]) -> Keys:
+    """The keys in the file stay, also those that a person wrote there. A deployment without one gets one, if its copies
+    are those of `tgs`: a team's own compose file checks its own keys."""
+    known = load_keys(path) if path.exists() else {}
+    own = managed(deployments)
+    names = sorted(n for n, d in deployments.items() if d.sleep_groups or n in own and not d.compose_file)
+    return {name: known.get(name) or (f"sk-{secrets.token_hex(24)}",) for name in names}
 
 
 def _json(data: dict) -> str:

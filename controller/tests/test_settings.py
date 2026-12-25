@@ -18,7 +18,7 @@ DEPLOYMENTS = (EXAMPLES / "deployments.example.yaml").read_text()
         ({"scaler": {"add_at_load": "high"}}, "scaler.add_at_load"),
         ({"machines": {"m": {"address": "m", "gpu_type": "T4", "gpus": 1}}}, "unknown gpu_type"),
         ({"router": {"domain": "x"}}, "missing fields"),
-        ({"scaler": {"remove_below_load": 0.4}}, "at most half of add_at_load"),  # it would add the copy again at once
+        ({"scaler": {"load_after_removal": 0.7}}, "must be under add_at_load"),  # it would add the copy again at once
         ({"sleep_groups": {"small": {"machine": "gpu-z", "gpu": 0, "ram_gb": 9}}}, "unknown machine"),
         ({"sleep_groups": {"small": {"machine": "gpu-c", "gpu": 8, "ram_gb": 9}}}, "no such GPU"),
         ({"sleep_groups": {"small": {"machine": "gpu-c", "gpu": 4, "ram_gb": 9}}}, "also in machines.gpu-c.dedicated"),
@@ -41,8 +41,10 @@ def test_a_wrong_company_setting_is_refused_by_name(tmp_path, change, message):
     [
         ("docs-search", {"name": "Chat_Large"}, "host name"),
         ("docs-search", {"name": "chat-small"}, "listed twice"),
-        ("docs-search", {"placed_on": ["gpu-z"]}, "unknown machines"),
-        ("docs-search", {"capacity": {"rps": 0, "concurrent": 24}}, "above 0"),
+        ("docs-search", {"average_rps": 0}, "above 0"),
+        ("docs-search", {"peak_to_average": 0.5}, "at least 1"),
+        ("docs-search", {"accepted_wait_s": 0}, "at least 1"),
+        ("docs-search", {"restart_limit_s": 301}, "above max_restart_limit_s, 300"),
         ("chat-small", {"copies": "many"}, "copies: must be one of"),
         ("docs-search", {"tier": "warm_slice"}, "needs `slice`"),
         ("docs-search", {"tier": "sleep_group"}, "needs `sleep_groups`"),
@@ -50,19 +52,20 @@ def test_a_wrong_company_setting_is_refused_by_name(tmp_path, change, message):
         ("docs-search", {"copies": 1}, "missing fields .'tier'"),
         ("chat-large", {"engine": "other"}, "engine: must be one of"),
         ("chat-large", {"copy_start_s": None}, "missing fields .'copy_start_s'"),
+        ("chat-large", {"average_rps": None}, "missing fields .'average_rps'"),
         ("chat-large", {"gpus_per_copy": 8}, "8 x H100-80GB"),
         ("chat-large", {"copies": 1}, "2 when no outage is accepted"),
         ("chat-small", {"tier": "warm_slice", "slice": "7g.80gb"}, "A100-80GB 7g.80gb"),
         ("chat-small", {"compose_file": "/srv/own.yaml"}, "can only be dedicated"),
         ("chat-large", {"serving_flags": ["--disable-log-stats"]}, "metrics show that it works"),
+        ("chat-large", {"serving_flags": ["--api-key=secret"]}, "its keys are in keys.json"),
         # A sleep group:
         ("chat-small", {"sleep_groups": ["small-3"]}, "unknown sleep_groups"),
         ("chat-small", {"sleep_groups": ["small-1", "small-1"]}, "on two machines"),
-        ("chat-small", {"needs_isolation": True}, "not for needs_isolation"),
-        ("chat-small", {"awake_memory_gb": None}, "needs weights_gb, awake_memory_gb"),
+        ("chat-small", {"may_share": None}, "needs `may_share: true` from its team"),  # nobody shares without a word
+        ("chat-small", {"awake_memory_gb": None}, "needs weights_gb and awake_memory_gb"),
         ("chat-small", {"awake_memory_gb": 8}, "exceed its weights"),
         ("chat-small", {"awake_memory_gb": 79.5}, "room of 76 GB"),
-        ("search-rerank", {"weights_gb": 3.9, "accepted_wait_s": 0}, "accepted_wait_s above 0"),
         ("search-rerank", {"serving_flags": ["--disable-log-stats"]}, "metrics show that it works"),
     ],
 )

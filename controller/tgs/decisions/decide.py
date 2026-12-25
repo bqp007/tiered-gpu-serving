@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from ..connections import routes
 from ..fleet import Action, Copy, Fleet, SetRoute, Stop
 from ..settings import Company, Deployment, ManagedDeployment, managed
-from .copies import Need, least_copies, need_of
+from .copies import Need, Past, least_copies, need_of
 from .placement import Missing, Rank, covered, place
 
 
@@ -47,11 +47,13 @@ def decide(
 def plan_for(company: Company, deployments: Mapping[str, Deployment], fleet: Fleet, name: str) -> Plan:
     """The next steps of one deployment, from its record alone. The others that run count for the room they need.
 
-    Its traffic is not known here, so with `copies: auto` it keeps the copies it has, between its limits.
+    Its traffic is not known here. So with `copies: auto` it keeps the copies it has, between its limits. Without any,
+    it starts with all planned copies, except in a sleep group: there, its sleeping copies answer.
     """
     running = {copy.deployment for copy in fleet.copies}
     own = {n: d for n, d in managed(deployments).items() if n == name or n in running}
-    plan = decide(company, own, {n: need_of(company, d) for n, d in own.items()}, fleet)
+    needs = {n: need_of(company, d, Past(is_new=n not in running and d.tier != "sleep_group")) for n, d in own.items()}
+    plan = decide(company, own, needs, fleet)
     return replace(plan, actions=[action for action in plan.actions if action.deployment == name])
 
 
@@ -147,7 +149,7 @@ class _Steps:
 
 def _steps(company: Company, d: ManagedDeployment, need: Need, fleet: Fleet) -> _Steps:
     has = _Copies.of(d.name, fleet, company)
-    wanted = need.wanted(company.scaler, _held(company, d, has))
+    wanted = need.wanted(company.scaler, _held(company, d, has), has.running)
     want = wanted
     if has.running and d.name not in fleet.sleeping:
         want = max(1, wanted)  # the last copy leaves only when a sleeping one can answer
@@ -171,7 +173,7 @@ def _steps(company: Company, d: ManagedDeployment, need: Need, fleet: Fleet) -> 
 
 def _held(company: Company, d: ManagedDeployment, has: _Copies) -> int:
     held = has.held - has.replacements
-    if d.tier == "sleep_group":  # what an earlier tier left on other devices is not lent, and goes
+    if d.tier == "sleep_group":  # what an earlier tier left on other devices goes
         copies = [*has.serving, *has.waiting, *has.starting]
         held = min(held, len(has.unsure) + sum(_has_its_devices(c, company, d) for c in copies))
     return held
@@ -210,15 +212,14 @@ def _route(
     urls += [url for _, url in [*has.unsure, *has.away]]
     if len(urls) < want or (not urls and d.name not in fleet.sleeping):
         urls += has.foreign_urls  # copies started by hand serve until those of `tgs` do
-    limit = max(1, len(urls)) * d.capacity.concurrent
     # Without any copy the route is empty, because the port of a failed copy may go to another deployment. Then a
     # sleeping copy answers, or clients get 503.
-    return SetRoute(d.name, tuple(sorted(urls)), limit, reason)
+    return SetRoute(d.name, tuple(sorted(urls)), reason)
 
 
 def _differs(company: Company, d: ManagedDeployment, route: SetRoute, fleet: Fleet) -> bool:
     """From what a router has. A router without this route needs none to no copies."""
-    wanted = routes.wanted(company, d, route.urls, route.limit)
+    wanted = routes.wanted(company, d, route.urls)
     absent = replace(wanted, urls=frozenset())
     return any(has.get(d.name, absent) != wanted for has in fleet.routes if has is not None)
 
@@ -230,13 +231,12 @@ def _missing(
     missing = []
     for count in range(has.held + 1, want + 1):
         above = max(0, count - need.floor)
-        rank = Rank.LENT if d.tier == "sleep_group" else Rank.ABOVE_FLOOR if above else floor_rank
-        missing.append(Missing(rank, d.priority, above, d.name, reason))
+        missing.append(Missing(Rank.ABOVE_FLOOR if above else floor_rank, d.priority, above, d.name, reason))
     if rolls_out and has.held == want:  # with fewer copies, the new one would stay as an extra copy
-        # What a deployment of a sleep group holds from an earlier tier is no lent GPU yet.
-        lent = d.tier == "sleep_group" and not any(_has_its_devices(c, company, d) for c in has.serving)
-        rank = Rank.LENT if lent else Rank.NEW_VERSION
-        missing.append(Missing(rank, d.priority, 0, d.name, "replaces a copy of an old version"))
+        # What a deployment of a sleep group holds from an earlier tier gives no right to a GPU.
+        no_gpu_yet = d.tier == "sleep_group" and not any(_has_its_devices(c, company, d) for c in has.serving)
+        rank, above = (Rank.ABOVE_FLOOR, want) if no_gpu_yet else (Rank.NEW_VERSION, 0)
+        missing.append(Missing(rank, d.priority, above, d.name, "replaces a copy of an old version"))
     if least_copies(d) == 2 and has.held >= want and len(has.machines) == 1:
         # All copies went to one machine while the others were full. Low load removes the extra copy later.
         why = "all copies on one machine"

@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -41,7 +42,6 @@ var errFrozen = errors.New("the server makes no progress")
 type server struct {
 	id     int
 	url    *url.URL
-	key    string // of vLLM's own --api-key, if it has one
 	warmUp WarmUp
 	proxy  httputil.ReverseProxy
 	client http.Client   // for our own calls
@@ -49,6 +49,7 @@ type server struct {
 
 	// Group.mu guards these.
 	requests int             // in progress
+	wait     time.Duration   // of a new request inside vLLM, before it runs
 	frozen   context.Context // ends when the server freezes; a new one follows when it goes on
 	giveUp   context.CancelFunc
 }
@@ -75,7 +76,10 @@ func launch(member MemberConfig) (*server, error) {
 		done:   make(chan struct{}),
 		client: http.Client{Transport: transport},
 		proxy: httputil.ReverseProxy{
-			Rewrite:       func(r *httputil.ProxyRequest) { r.SetURL(target) },
+			Rewrite: func(r *httputil.ProxyRequest) {
+				r.SetURL(target)
+				r.Out.Header.Del("Authorization") // the key is for this program
+			},
 			FlushInterval: -1, // each token at once
 			Transport:     transport,
 			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -84,9 +88,6 @@ func launch(member MemberConfig) (*server, error) {
 		},
 	}
 	s.frozen, s.giveUp = context.WithCancel(context.Background())
-	if i := slices.Index(member.Command, "--api-key"); i >= 0 {
-		s.key = member.Command[i+1]
-	}
 	go func() {
 		err := cmd.Wait()
 		log.Printf("%s: server ended: %v", member.Name, err)
@@ -244,6 +245,38 @@ func (s *server) produced() string {
 	return lines.String()
 }
 
+// backlog tells how long a new request would wait inside vLLM before it runs. vLLM takes the requests in the order in
+// which they came, so that is the number of those that wait, times the seconds between two answers that end.
+type backlog struct {
+	began time.Time // when no request waited for the last time
+	ended float64   // the answers that had ended by then
+}
+
+// wait is 0 until requests have waited for as long as the `limit` without a break: a shorter queue is a burst, which
+// ends by itself, and says little about the speed of the answers.
+func (b *backlog) wait(page string, limit time.Duration) time.Duration {
+	waiting, ended := total(page, "vllm:num_requests_waiting"), total(page, "vllm:request_success_total")
+	if waiting == 0 || b.began.IsZero() {
+		*b = backlog{time.Now(), ended}
+	}
+	lasts := time.Since(b.began)
+	if lasts < limit {
+		return 0
+	}
+	return seconds(waiting * lasts.Seconds() / max(1, ended-b.ended))
+}
+
+// total adds up the series of one metric.
+func total(page, metric string) (sum float64) {
+	for line := range strings.Lines(page) {
+		if strings.HasPrefix(line, metric+"{") {
+			value, _ := strconv.ParseFloat(strings.TrimSpace(line[strings.LastIndex(line, " ")+1:]), 64)
+			sum += value
+		}
+	}
+	return sum
+}
+
 func (s *server) call(method, path string, body []byte, limit time.Duration) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
@@ -252,7 +285,6 @@ func (s *server) call(method, path string, body []byte, limit time.Duration) ([]
 		return nil, err
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Authorization", "Bearer "+s.key)
 	answer, err := s.client.Do(request)
 	if err != nil {
 		return nil, err

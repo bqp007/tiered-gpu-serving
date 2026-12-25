@@ -151,7 +151,7 @@ def _overview(d: Deployment, fleet: Fleet, plan: Plan) -> str:
     if plan.wanted[d.name]:
         after = f"{plan.wanted[d.name]} on {d.device_kind}"
         if d.tier == "sleep_group":
-            after += ", until the scaler takes it back"
+            after += ", until the scaler takes them back"
     return (
         f"{d.name}, tier {d.tier}\n"
         f"  copies of its own now:   {'; '.join(copies) or 'none'}\n"

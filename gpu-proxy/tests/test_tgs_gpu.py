@@ -1,5 +1,6 @@
 """tgs-gpu with the settings that `tgs files` writes and a pretend vLLM. Needs Go."""
 
+import hashlib
 import http.client
 import json
 import os
@@ -48,7 +49,8 @@ class Group:
 
     def run(self, program: Path, **env: str) -> None:
         self.port = _free_port()
-        command = [program, "-settings", self.folder / "tgs-gpu.json", "-listen", f"127.0.0.1:{self.port}"]
+        files = ["-settings", self.folder / "tgs-gpu.json", "-keys", self.folder / "keys.json"]
+        command = [program, *files, "-listen", f"127.0.0.1:{self.port}"]
         env |= {
             "FAKE_VLLM_DIR": str(self.folder),
             "VLLM_SERVER_DEV_MODE": "1",
@@ -66,8 +68,8 @@ class Group:
             for name, gb in sizes.items()
         }
         records |= {n: replace(d, **changes[n[-1]]) for n, d in records.items() if n[-1] in changes}
-        self.keys = {name: f"sk-{name}" for name in sizes}
-        files = machine_files(self.company, records, self.keys)["gpu-c.internal"]
+        files = machine_files(self.company, records, {name: [f"sk-{name}"] for name in sizes})["gpu-c.internal"]
+        (self.folder / "keys.json").write_text(files["keys/keys.json"])
         (self.folder / "tgs-gpu.json").write_text(files["sleep-groups/live/tgs-gpu.json"])
 
     def make_room_for_one(self) -> None:
@@ -98,7 +100,7 @@ class Group:
     ) -> int:
         data = json.dumps({"model": member, "prompt": "x", "hold_s": hold_s} | body).encode()
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data)
-        request.add_header("X-Sleep-Group-Key", key or self.keys[member])
+        request.add_header("Authorization", f"Bearer {key or f'sk-{member}'}")
         if if_free:
             request.add_header("X-Tgs-If-Free", "yes")
         try:
@@ -314,7 +316,7 @@ def test_a_slow_client_is_not_taken_for_a_frozen_server(group):
     body = json.dumps({"model": A}).encode()
     connection = http.client.HTTPConnection("127.0.0.1", group.port)
     connection.putrequest("POST", "/v1/completions")
-    connection.putheader("X-Sleep-Group-Key", group.keys[A])
+    connection.putheader("Authorization", f"Bearer sk-{A}")
     connection.putheader("Content-Length", str(len(body)))
     connection.endheaders(body[:5])
     time.sleep(13)
@@ -375,54 +377,102 @@ def test_a_server_that_does_not_come_up_in_time_is_started_again(start):
     group.wait(lambda: (group.folder / "log").read_text().count("vLLM did not start") > len(MEMBERS))
 
 
-def test_a_copy_with_the_gpu_to_itself_never_sleeps_and_needs_no_key(start, program, tmp_path):
-    group = start()
-    group.stop()
-    own = yaml.safe_load(copy_compose_file(group.company, replace(group.record, name="own", sleep_groups=())))
-    (group.folder / "tgs-gpu.json").write_text(own["configs"]["settings"]["content"])
-    group.run(program)
-    group.wait(lambda: group.ready(""))
-    assert group.ask("own", key="sk-of-its-sleeping-copy") == 200
+@pytest.fixture
+def own(start, program):
+    """A copy with the GPU to itself, whose vLLM runs two requests at a time. It is the member `own`."""
+
+    def own(**changes) -> Group:
+        group = start()
+        group.stop()
+        record = replace(group.record, name="own", sleep_groups=(), serving_flags=("--max-num-seqs", "2"), **changes)
+        content = yaml.safe_load(copy_compose_file(group.company, record))["configs"]["settings"]["content"]
+        (group.folder / "tgs-gpu.json").write_text(content)
+        (group.folder / "keys.json").write_text(json.dumps({"own": [hashlib.sha256(b"sk-own").hexdigest()]}))
+        group.run(program)
+        group.wait(lambda: group.ready(""))
+        return group
+
+    return own
+
+
+def test_a_copy_with_the_gpu_to_itself_never_sleeps(own):
+    group = own()
+    assert group.ask("own", key="wrong") == 401 and group.ask("own") == 200
     assert group.names("own")[:4] == ["started", "request", "answer", "request"]  # the warm-up, then this one
+
+
+def test_a_full_copy_refuses_requests_at_once_only_when_its_queue_lasts(own, background):
+    group = own(accepted_wait_s=2)
+    burst = [background(group.ask, "own", 0.5) for _ in range(8)]  # the last one waits for 1.5 s
+    assert {request.result() for request in burst} == {200}
+    held = [background(group.timed, "own", hold_s=0.5) for _ in range(40)]  # 10 s of work
+    time.sleep(4)
+    status, took = group.timed("own")
+    assert status == 429 and took < 0.2
+    assert {request.result()[0] for request in held} == {200}  # what came before keeps its place
+    group.wait(lambda: group.ask("own") == 200, 5)
 
 
 def test_a_key_opens_one_member_and_no_operator_calls(group):
     seen = len(group.events())
     assert group.ask(A, key="wrong") == 401
     assert group.ask(A, path="/sleep") == 404
-    assert group.ask(A, key=group.keys[B]) == 404  # B's vLLM does not serve A
+    assert group.ask(A, key=f"sk-{B}") == 404  # B's vLLM does not serve A
     assert "asleep" not in [e["event"] for e in group.events()[seen:] if e["member"] == A]
+
+
+def test_a_changed_key_works_without_a_restart(group):
+    keys = json.loads((group.folder / "keys.json").read_text())
+    keys[A] = [hashlib.sha256(b"a-new-key").hexdigest()]
+    (group.folder / "keys.json").write_text(json.dumps(keys))
+    group.wait(lambda: group.ask(A, key="a-new-key") == 200)
+    assert group.ask(A) == 401 and group.names(A).count("started") == 1
 
 
 def test_members_leave_change_and_join_while_the_others_go_on(group, background):
     held = background(group.ask, A, 5), background(group.ask, B, 5)
     time.sleep(0.3)
-    old_key = group.keys[A]
     group.write((B, C, D), b={"serving_flags": ("--max-model-len", "2048")})
     group.wait(lambda: not group.ready(A) and not group.ready(B))  # both have requests in progress
     group.wait_ready(B, C, D)
     assert [h.result() for h in held] == [200, 200]
-    assert group.ask(A, key=old_key) == 401
+    assert group.ask(A) == 401
     assert [group.ask(m) for m in (B, C, D)] == [200] * 3
     assert [group.names(m).count("started") for m in (*MEMBERS, D)] == [1, 2, 1, 1]
     log = (group.folder / "log").read_text()
     assert log.index(" ended: ") < log.rindex(f"{B}: ready")  # the old servers of A and B left no room before
 
 
-def test_an_update_of_the_group_lets_answers_end(group, background):
-    held = background(group.ask, A, 3)
+def test_a_restart_gives_the_answers_of_each_member_its_own_limit(group, background):
+    group.write(MEMBERS, a={"restart_limit_s": 2})
+    time.sleep(2.5)
+    cut, whole = background(group.timed, A, hold_s=20), background(group.ask, B, 5)
     time.sleep(0.5)
     group.process.send_signal(signal.SIGTERM)
     time.sleep(0.5)
     with pytest.raises(OSError):
-        group.ask(B)
-    assert held.result() == 200
+        group.ask(C)
+    status, took = cut.result()
+    assert status == 502 and 2 < took < 3.5
+    assert whole.result() == 200
+    group.process.wait(3)  # with the last answer
+
+
+def test_a_new_version_gives_the_answers_of_the_old_one_its_limit(group, background):
+    group.write(MEMBERS, a={"restart_limit_s": 1})
+    time.sleep(2.5)
+    held = background(group.timed, A, hold_s=20)
+    time.sleep(0.5)
+    group.write(MEMBERS, a={"restart_limit_s": 1, "serving_flags": ("--max-model-len", "2048")})
+    status, took = held.result()
+    assert status == 502 and 1.4 < took < 5
+    assert group.wait_ready(A).ask(A) == 200
 
 
 def test_a_stream_arrives_part_by_part(group):
     connection = http.client.HTTPConnection("127.0.0.1", group.port)
     body = json.dumps({"model": A, "stream": True, "hold_s": 2})
-    connection.request("POST", "/v1/completions", body, {"X-Sleep-Group-Key": group.keys[A]})
+    connection.request("POST", "/v1/completions", body, {"Authorization": f"Bearer sk-{A}"})
     answer, times = connection.getresponse(), []
     while answer.read1():
         times.append(time.monotonic())

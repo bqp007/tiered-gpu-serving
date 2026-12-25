@@ -12,7 +12,7 @@ from pathlib import Path
 from ..connections import prometheus
 from ..connections.observer import MachineError, NotSure, Observer
 from ..connections.prometheus import PrometheusError
-from ..decisions.copies import measured_floor, need_of
+from ..decisions.copies import Past, measured_floor, need_of
 from ..decisions.decide import Plan, decide
 from ..decisions.traffic import Traffic
 from ..fleet import Action
@@ -28,17 +28,17 @@ from ..settings import (
 )
 
 ROUND_S = 60
-FLOORS_EVERY = timedelta(days=1)
+PAST_EVERY = timedelta(days=1)
 ReadTraffic = Callable[[Company, Iterable[str], datetime, datetime], dict[str, Traffic]]
 
 
 class Scaler:
     def __init__(self, settings: Path, observer: Observer, read_traffic: ReadTraffic = prometheus.traffic):
         self._settings, self._observer, self._read_traffic = settings, observer, read_traffic
-        self._floors: dict[str, int] = {}
-        self._floors_at = datetime.min.replace(tzinfo=UTC)
-        self._floors_for: dict[str, ScaledDeployment] = {}  # the records they were measured for
-        self._floors_rule: tuple = ()  # the settings they were measured with
+        self._past: dict[str, Past] = {}
+        self._past_at = datetime.min.replace(tzinfo=UTC)
+        self._past_for: dict[str, ScaledDeployment] = {}  # the records it was measured for
+        self._past_rule: tuple = ()  # the settings it was measured with
         self._last_entry: dict | None = None
 
     def round(self, now: datetime) -> dict | None:
@@ -57,8 +57,8 @@ class Scaler:
         if fleet.errors:
             entry["no answer"] = fleet.errors
         try:
-            self._measure_floors(company, scaled(records), now)
-        except PrometheusError as error:  # the floors measured before stay
+            self._measure_past(company, scaled(records), now)
+        except PrometheusError as error:  # what was measured before stays
             entry["metrics"] = str(error)
         deployments = managed(records)
         recent: dict[str, Traffic] = {}
@@ -67,8 +67,8 @@ class Scaler:
         except PrometheusError as error:  # no copy is removed, and failed ones are replaced
             entry["metrics"] = str(error)
         needs = {
-            # A floor counts only for the record it was measured for.
-            name: need_of(company, d, self._floors[name] if self._floors_for.get(name) == d else 1, recent.get(name))
+            # The past counts only for the record it was measured for.
+            name: need_of(company, d, self._past[name] if self._past_for.get(name) == d else Past(), recent.get(name))
             for name, d in deployments.items()
         }
         plan = decide(company, deployments, needs, fleet)
@@ -86,12 +86,18 @@ class Scaler:
         self._last_entry = entry
         return entry
 
-    def _measure_floors(self, company: Company, deployments: dict[str, ScaledDeployment], now: datetime) -> None:
+    def _measure_past(self, company: Company, deployments: dict[str, ScaledDeployment], now: datetime) -> None:
         days, load = rule = (company.placement.history_days, company.scaler.add_at_load)
-        if (deployments, rule) != (self._floors_for, self._floors_rule) or now - self._floors_at >= FLOORS_EVERY:
-            past = self._read_traffic(company, deployments, now - timedelta(days), now)
-            self._floors = {name: measured_floor(d, past[name], load) for name, d in deployments.items()}
-            self._floors_for, self._floors_rule, self._floors_at = deployments, rule, now
+        if (deployments, rule) == (self._past_for, self._past_rule) and now - self._past_at < PAST_EVERY:
+            return
+        self._past = dict.fromkeys(deployments, Past())
+        if days:
+            traffic = self._read_traffic(company, deployments, now - timedelta(days), now)
+            self._past = {
+                name: Past(measured_floor(d, traffic[name], load), is_new=not traffic[name].complete)
+                for name, d in deployments.items()
+            }
+        self._past_for, self._past_rule, self._past_at = deployments, rule, now
 
     def _recent(self, company: Company, deployments: dict[str, ManagedDeployment], now: datetime) -> dict[str, Traffic]:
         end = now.replace(second=0, microsecond=0)

@@ -5,6 +5,13 @@ entryPoints:
     transport:
       respondingTimeouts:
         readTimeout: 0s  # a request may wait for a wake, then stream for minutes
+  websecure:  # HTTPS, with the certificate of certificate.example.yaml
+    address: ":443"
+    http:
+      tls: {}
+    transport:
+      respondingTimeouts:
+        readTimeout: 0s
 
 serversTransport:
   maxIdleConnsPerHost: -1  # a new connection for each request: an old one may lead to a machine that is gone
