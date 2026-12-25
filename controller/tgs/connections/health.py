@@ -6,8 +6,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from .fleet import Copy, State
-from .settings import Scaler
+from ..fleet import Copy, State
+from ..settings import Scaler
 
 AVOID_FOR = timedelta(hours=1)  # a device on which a copy did not start
 

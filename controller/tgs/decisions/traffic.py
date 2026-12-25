@@ -6,7 +6,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .settings import Capacity
+from ..settings import Capacity
 
 MINUTES_A_DAY = 24 * 60
 

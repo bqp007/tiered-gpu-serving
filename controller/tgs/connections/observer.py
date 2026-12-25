@@ -11,10 +11,10 @@ from datetime import UTC, datetime
 from http.client import HTTPException
 from typing import Any
 
+from ..fleet import Action, Fleet, SetRoute, Start, free_devices
+from ..settings import Company, Deployment, Machine
 from . import routes
-from .fleet import Action, Fleet, SetRoute, Start, free_devices
 from .health import Health, Seen
-from .settings import Company, Deployment, Machine
 
 HTTP_TIMEOUT_S = 5
 SSH_TIMEOUT_S = 90  # `docker compose up -d` and `down` included

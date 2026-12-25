@@ -8,8 +8,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from .fleet import Route
-from .settings import Company, Deployment, ManagedDeployment
+from ..fleet import Route
+from ..settings import Company, Deployment, ManagedDeployment
 
 FAILED = ["500", "502-504"]  # another copy may answer. 429 from a sleep group: the request has waited long enough
 

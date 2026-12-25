@@ -7,12 +7,12 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
-from . import prometheus, routes
-from .copies import Need, measured_floor, need_of
-from .decide import Plan, decide
-from .fleet import Action, Copy, Fleet, Route, SetRoute, Start, free_devices
-from .settings import Company, ScaledDeployment
-from .traffic import MINUTES_A_DAY, Traffic
+from ..connections import prometheus, routes
+from ..decisions.copies import Need, measured_floor, need_of
+from ..decisions.decide import Plan, decide
+from ..decisions.traffic import MINUTES_A_DAY, Traffic
+from ..fleet import Action, Copy, Fleet, Route, SetRoute, Start, free_devices
+from ..settings import Company, ScaledDeployment
 
 
 @dataclass

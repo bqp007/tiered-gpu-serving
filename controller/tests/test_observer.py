@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from world import World
 
-from tgs.observer import Observer
+from tgs.connections.observer import Observer
 
 NOW = datetime(2027, 1, 4, 12, tzinfo=UTC)
 

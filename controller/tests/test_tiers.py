@@ -5,9 +5,9 @@ from dataclasses import replace
 
 import pytest
 
+from tgs.decisions.tiers import suggest_tier
+from tgs.decisions.traffic import Traffic, active_minutes, demand, idle_share
 from tgs.settings import Capacity
-from tgs.tiers import suggest_tier
-from tgs.traffic import Traffic, active_minutes, demand, idle_share
 
 LOAD = 0.7
 

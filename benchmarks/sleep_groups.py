@@ -27,7 +27,7 @@ import psutil
 from common import MODELS, ask, facts, gpu_gb, percentiles, ram_gb, request_for, save, session
 
 from tgs import settings as tgs
-from tgs.files import write_files
+from tgs.commands.files import write_files
 
 FILE = "sleep_groups"  # of the results
 MAIN_IN_ONE = ("chat-35b", "chat-4b")  # the other models have their main copy in group "two"

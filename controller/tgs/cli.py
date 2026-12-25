@@ -7,11 +7,11 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-from . import check, replay, report, scaler
-from .apply import NotApplied, apply
-from .files import FOLDER, write_files
-from .observer import Observer
-from .prometheus import PrometheusError
+from .commands import check, replay, report, scaler
+from .commands.apply import NotApplied, apply
+from .commands.files import FOLDER, write_files
+from .connections.observer import Observer
+from .connections.prometheus import PrometheusError
 from .settings import Company, SettingsError, load_company, load_deployments, scaled
 
 

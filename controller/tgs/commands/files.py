@@ -10,8 +10,8 @@ from pathlib import Path
 
 import yaml
 
-from . import routes
-from .settings import Company, Deployment, ManagedDeployment, device_kind, managed, members_of, room_gb
+from ..connections import routes
+from ..settings import Company, Deployment, ManagedDeployment, device_kind, managed, members_of, room_gb
 
 FOLDER = "/etc/tiered-gpu-serving"  # on each machine
 # In the container, tgs-gpu reads its settings here and listens on this port: the defaults in gpu-proxy/main.go.

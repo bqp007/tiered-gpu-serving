@@ -3,8 +3,8 @@
 import pytest
 from conftest import EXAMPLES
 
-from tgs import check
 from tgs.cli import main
+from tgs.commands import check
 
 
 @pytest.fixture

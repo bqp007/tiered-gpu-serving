@@ -5,9 +5,9 @@ from dataclasses import replace
 
 import pytest
 
-from tgs.replay import render, replay
+from tgs.commands.replay import render, replay
+from tgs.decisions.traffic import Traffic
 from tgs.settings import Capacity
-from tgs.traffic import Traffic
 
 A100 = "A100-80GB"
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .settings import Deployment, GpuType, Placement, Slice, Tier
+from ..settings import Deployment, GpuType, Placement, Slice, Tier
 from .traffic import Traffic, idle_share
 
 

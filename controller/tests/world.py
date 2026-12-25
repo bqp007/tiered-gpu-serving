@@ -5,8 +5,8 @@ from datetime import UTC, datetime, timedelta
 
 import yaml
 
-from tgs.files import copy_compose_file, machine_files, version
-from tgs.observer import MachineError
+from tgs.commands.files import copy_compose_file, machine_files, version
+from tgs.connections.observer import MachineError
 from tgs.settings import managed
 
 

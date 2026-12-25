@@ -9,13 +9,14 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import prometheus
-from .copies import measured_floor, need_of
-from .decide import Plan, decide
-from .fleet import Action
-from .observer import MachineError, NotSure, Observer
-from .prometheus import PrometheusError
-from .settings import (
+from ..connections import prometheus
+from ..connections.observer import MachineError, NotSure, Observer
+from ..connections.prometheus import PrometheusError
+from ..decisions.copies import measured_floor, need_of
+from ..decisions.decide import Plan, decide
+from ..decisions.traffic import Traffic
+from ..fleet import Action
+from ..settings import (
     Company,
     ManagedDeployment,
     ScaledDeployment,
@@ -25,7 +26,6 @@ from .settings import (
     managed,
     scaled,
 )
-from .traffic import Traffic
 
 ROUND_S = 60
 FLOORS_EVERY = timedelta(days=1)

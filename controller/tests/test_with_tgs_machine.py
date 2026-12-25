@@ -11,9 +11,9 @@ import pytest
 import yaml
 from world import World
 
-from tgs.apply import apply
-from tgs.files import FOLDER
-from tgs.observer import MachineError, Observer
+from tgs.commands.apply import apply
+from tgs.commands.files import FOLDER
+from tgs.connections.observer import MachineError, Observer
 from tgs.settings import SleepGroup
 
 SCRIPT = Path(__file__).parent.parent / "tgs-machine"

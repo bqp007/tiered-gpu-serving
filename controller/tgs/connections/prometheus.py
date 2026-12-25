@@ -13,8 +13,8 @@ from datetime import datetime, timedelta
 from http.client import HTTPException
 from pathlib import Path
 
-from .settings import Company, Prometheus
-from .traffic import Traffic
+from ..decisions.traffic import Traffic
+from ..settings import Company, Prometheus
 
 MINUTE = timedelta(minutes=1)
 TIMEOUT_S = 30

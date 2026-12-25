@@ -17,9 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from tgs.files import machine_files
-from tgs.observer import http_get, traefik_state
-from tgs.routes import healthy_urls, read, wanted
+from tgs.commands.files import machine_files
+from tgs.connections.observer import http_get, traefik_state
+from tgs.connections.routes import healthy_urls, read, wanted
 from tgs.settings import Capacity, Machine, SleepGroup
 
 IMAGE = "traefik:v3.8.3"  # as in router/compose.yaml
