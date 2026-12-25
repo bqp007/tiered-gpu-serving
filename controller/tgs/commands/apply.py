@@ -65,10 +65,12 @@ def apply(
         if state != before:
             for line in map(_words, plan.actions) if plan.actions else [f"wait: {plan.waits_for[name]}"]:
                 say(f"  {line}")
-        _act(company, plan, fleet, name, observer, started)
+        refused = _act(company, plan, fleet, name, observer, started)
         before = state
         wait(LOOK_EVERY_S)
         fleet, plan = _look(company, deployments, name, observer, machines)
+        if refused and refused[0] in plan.actions:  # else the scaler did the same step a moment before
+            raise NotApplied(f"{refused[1]}. Every copy in the route still serves")
     if plan.no_room[name]:
         raise NotApplied(f"no room to replace the last copies of {name}. They still serve")
     say(f"{name}: done")
@@ -108,19 +110,23 @@ def _look(
 
 def _act(
     company: Company, plan: Plan, fleet: Fleet, name: str, observer: Observer, started: set[tuple[str, str]]
-) -> None:
-    """`started`: machine and first device of the copies that this command started; it grows here."""
+) -> tuple[Action, MachineError] | None:
+    """Take the steps up to the first that is refused, and return that one with the reason.
+
+    `started`: machine and first device of the copies that this command started; it grows here.
+    """
     failed = {(c.machine, c.devices[0]) for c in fleet.copies if c.deployment == name and c.state == "failed"}
     for action in plan.actions:
         try:
             log = observer.act(company, action)
         except MachineError as error:
-            raise NotApplied(f"{error}. Every copy in the route still serves") from error
+            return action, error
         if isinstance(action, Start):
             started.add((action.machine, action.devices[0]))
         if isinstance(action, Stop) and (action.machine, action.device) in started & failed:
             outcome = f"the new copy on {action.machine} did not get ready. The others still serve"
             raise NotApplied(f"{outcome}. Its last log lines:\n{log}")
+    return None
 
 
 def _patience(company: Company, plan: Plan) -> int:
