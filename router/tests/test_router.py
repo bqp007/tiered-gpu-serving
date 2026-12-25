@@ -84,7 +84,9 @@ def traefik(tmp_path):
     routes = tmp_path / "routes"
     routes.mkdir()
     mounts = ["-v", f"{STATIC}:/etc/traefik/traefik.yaml:ro", "-v", f"{routes}:/etc/traefik/routes:ro"]
-    started = _docker("run", "-d", "--rm", "-p", "127.0.0.1::80", "-p", "127.0.0.1::8080", *mounts, IMAGE)
+    publish = ["-p", "127.0.0.1::80", "-p", "127.0.0.1::8080"]
+    host = "--add-host=host.docker.internal:host-gateway"  # Docker on Linux does not know this name by itself
+    started = _docker("run", "-d", "--rm", *publish, host, *mounts, IMAGE)
     assert started.returncode == 0, started.stderr
     container = started.stdout.strip()
     ports = [_docker("port", container, port).stdout.strip().rsplit(":", 1)[1] for port in ("80", "8080")]

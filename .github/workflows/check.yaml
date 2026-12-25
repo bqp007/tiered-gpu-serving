@@ -1,0 +1,23 @@
+# Runs check.sh for each pull request and each change of main. A pull request must pass it: see README.md.
+name: check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11" # the oldest that pyproject.toml allows
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: gpu-proxy/go.mod
+          cache: false # no dependencies
+      - run: pip install -e . --group dev
+      - run: ./check.sh

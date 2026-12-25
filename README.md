@@ -151,6 +151,9 @@ python3 -m pytest -m 'not integration'  # the fast tests
 ./check.sh                              # before a commit: linters, all but the simulation. Needs Go, Docker
 ```
 
+GitHub runs `check.sh` for each pull request. A change reaches `main` only through a pull request that passes it and that
+the owner approves.
+
 A change keeps these rules:
 
 - A file, a setting or a test stays when you can say what breaks without it.
