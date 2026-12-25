@@ -1,16 +1,19 @@
 package main
 
-// Two failures that gpu-proxy/tests/test_tgs_gpu.py cannot see in the running program: one needs a stay that ends within
-// some microseconds, the other shows only in the memory.
+// Three failures that gpu-proxy/tests/test_tgs_gpu.py cannot see in the running program: two need an exact moment, some
+// microseconds long, the other shows only in the memory.
 
 import (
 	"context"
 	"io"
 	"log"
+	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 	"weak"
@@ -53,6 +56,54 @@ func endedServer() *server {
 	s.frozen, s.giveUp = context.WithCancel(context.Background())
 	close(s.done)
 	return s
+}
+
+func TestAnAnswerIsWholeWhenItBeginsBeforeTheEndOfTheRequestIsRead(t *testing.T) {
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "data: the first part\n\n")
+		w.(http.Flusher).Flush()
+		time.Sleep(200 * time.Millisecond)
+		io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer model.Close()
+	target, err := url.Parse(model.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := endedServer()
+	s.proxy = httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) }, FlushInterval: -1}
+	router := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = &lateEnd{ReadCloser: r.Body}
+		s.serve(w, r, s.frozen)
+	}))
+	defer router.Close()
+
+	answer, err := http.Post(router.URL, "application/json", strings.NewReader(`{"prompt": "hello"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer answer.Body.Close()
+	text, err := io.ReadAll(answer.Body)
+	if err != nil || !strings.HasSuffix(string(text), "[DONE]\n\n") {
+		t.Errorf("the answer is cut after %q: %v", text, err)
+	}
+}
+
+// lateEnd gives the content of a request at once, and says only 100 ms later that nothing follows.
+type lateEnd struct {
+	io.ReadCloser
+	read bool
+}
+
+func (b *lateEnd) Read(p []byte) (int, error) {
+	if b.read {
+		time.Sleep(100 * time.Millisecond)
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.read = err == io.EOF
+	return n, err
 }
 
 func TestARequestWithoutAnAnswerLeavesNothingInMemory(t *testing.T) {
