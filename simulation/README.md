@@ -39,11 +39,14 @@ running simulation keeps the programs that it started with.
 ## The scenarios
 
 ```sh
-pip install pytest
+pip install -e . --group dev    # needs pip 25.1 or newer
 pytest -s -p no:cacheprovider --rootdir simulation simulation/test_sleep_group.py    # 7 minutes
 pytest -s -p no:cacheprovider --rootdir simulation simulation/test_tiers.py          # 9 minutes
 pytest -s -p no:cacheprovider --rootdir simulation simulation/test_scaler.py         # 90 minutes
 ```
+
+On GitHub, they run without your computer: under Actions, choose `simulation`, then `Run workflow`. Each file gets a
+simulation of its own there.
 
 The scaler acts once a minute, so its scenarios take long. Each scenario changes the simulation as an operator or a
 fault would, and checks what users get. Start them on a fresh simulation. Each file name says what the scenarios are
