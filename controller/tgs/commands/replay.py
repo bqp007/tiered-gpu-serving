@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 from ..connections import prometheus, routes
-from ..decisions.copies import Need, measured_floor, need_of
+from ..decisions.copies import Need, Past, measured_floor, need_of
 from ..decisions.decide import Plan, decide
 from ..decisions.traffic import MINUTES_A_DAY, Traffic
 from ..fleet import Action, Copy, Fleet, Route, SetRoute, Start, free_devices
@@ -39,7 +39,7 @@ class SimulatedFleet:
 
     def do(self, action: Action) -> None:
         if isinstance(action, SetRoute):
-            route = routes.wanted(self.company, self.deployments[action.deployment], action.urls, action.limit)
+            route = routes.wanted(self.company, self.deployments[action.deployment], action.urls)
             self.routes = self.routes | {action.deployment: route}
         elif isinstance(action, Start):
             minutes = math.ceil(self.deployments[action.deployment].copy_start_s / 60)
@@ -76,14 +76,15 @@ class Result:
 
 
 def replay(company: Company, deployments: dict[str, ScaledDeployment], past: dict[str, Traffic]) -> dict[str, Result]:
+    """The first days of a deployment, in which all planned copies run, are over here."""
     rule = company.scaler
     results = {n: Result(measured_floor(deployments[n], past[n], rule.add_at_load)) for n in past}
-    demands = {name: traffic.demands(deployments[name].capacity) for name, traffic in past.items()}
+    demands = {name: traffic.demands(deployments[name].average_rps) for name, traffic in past.items()}
 
     def needs(minute: int | None = None) -> dict[str, Need]:
         """As the scaler finds them in that minute; without one, the floors."""
         recent = {} if minute is None else {n: t.until(minute, rule.remove_after_minutes) for n, t in past.items()}
-        return {name: need_of(company, d, results[name].floor, recent.get(name)) for name, d in deployments.items()}
+        return {n: need_of(company, d, Past(results[n].floor), recent.get(n)) for n, d in deployments.items()}
 
     fleet = SimulatedFleet(company, deployments)
     longest_start = max(deployments[name].copy_start_s / 60 for name in past)
@@ -110,13 +111,15 @@ def main(company: Company, deployments: dict[str, ScaledDeployment]) -> int:
     if not past:
         print("The scaler has nothing to do: no record has `copies: auto`.")
         return 1
-    print(render(company, deployments, past, replay(company, deployments, past)))
+    today = prometheus.average_copies(company, deployments)
+    print(render(company, deployments, today, past, replay(company, deployments, past)))
     return 0
 
 
 def render(
     company: Company,
     deployments: dict[str, ScaledDeployment],
+    today: dict[str, float],
     past: dict[str, Traffic],
     results: dict[str, Result],
 ) -> str:
@@ -129,10 +132,10 @@ def render(
     saved: Counter[str] = Counter()
     for name, r in results.items():
         d, average = deployments[name], r.held_minutes / minutes
-        if d.placed_on:
-            saved[d.device_kind] += (len(d.placed_on) - average) * d.gpus_per_copy
-        today = len(d.placed_on) or "unknown"
-        row = (name, today, r.floor, f"{average:.1f}", r.highest, r.starts, r.over_capacity, r.no_room)
+        if name in today:
+            saved[d.device_kind] += (today[name] - average) * d.gpus_per_copy
+        measured = f"{today[name]:.1f}" if name in today else "unknown"
+        row = (name, measured, r.floor, f"{average:.1f}", r.highest, r.starts, r.over_capacity, r.no_room)
         lines.append(columns.format(*row))
         if past[name].known_minutes < minutes:
             lines.append(f"  metrics for {past[name].known_minutes / minutes:.0%} of the minutes")

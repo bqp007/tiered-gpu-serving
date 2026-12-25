@@ -18,7 +18,6 @@ class Rank(IntEnum):
     FLOOR = 1
     ABOVE_FLOOR = 2
     NEW_VERSION = 3  # replaces a copy of an old one
-    LENT = 4  # to a deployment of a sleep group
 
 
 @dataclass(frozen=True, order=True)

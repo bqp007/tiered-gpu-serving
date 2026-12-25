@@ -3,7 +3,8 @@ package main
 import (
 	"cmp"
 	"context"
-	"crypto/subtle"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log"
 	"slices"
@@ -26,7 +27,7 @@ const (
 var (
 	errNotReady = errors.New("a load from disk is in the way: ask another copy")
 	errNotFree  = errors.New("no free room on the GPU now: ask another copy")
-	errNoRoom   = errors.New("no room on the GPU within the wait limit")
+	errNoRoom   = errors.New("no room within the wait limit")
 )
 
 // loadPatience is how long a load waits for idle models to leave. After that, busy ones let it in too.
@@ -37,8 +38,10 @@ type Group struct {
 	mu      sync.Mutex
 	roomMB  int
 	members []*Member
+	keys    map[string][]string
 	queue   []*turn // oldest first
 	alarm   *time.Timer
+	stopped bool // a changed file has no effect any more
 }
 
 // Member is one deployment's copy on this GPU.
@@ -85,6 +88,12 @@ func (m *Member) stayLeft(now time.Time) time.Duration {
 func (g *Group) Apply(settings Settings) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if !g.stopped {
+		g.apply(settings)
+	}
+}
+
+func (g *Group) apply(settings Settings) {
 	var members []*Member
 	for _, config := range settings.Members {
 		i := slices.IndexFunc(g.members, func(m *Member) bool { return m.Name == config.Name && !m.retired })
@@ -105,32 +114,36 @@ func (g *Group) Apply(settings Settings) {
 		}
 		members = append(members, m) // it holds GPU memory until its server has ended
 		if m.busy() {
-			time.AfterFunc(drainLimit, m.server.kill)
+			time.AfterFunc(seconds(m.RestartLimitS), m.server.kill)
 		} else {
 			m.server.kill()
 		}
 	}
-	g.roomMB, g.members = settings.RoomMB, members
+	g.roomMB, g.members, g.keys = settings.RoomMB, members, settings.Keys
 	g.plan()
 }
 
-// Stop ends all servers at once.
+// Stop returns when no server is left: all members leave, each within its restart limit.
 func (g *Group) Stop() {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	for _, m := range g.members {
-		if m.server != nil {
-			m.server.kill()
-		}
+	g.apply(Settings{RoomMB: g.roomMB, Keys: g.keys})
+	g.stopped = true
+	g.mu.Unlock()
+	for left := true; left; time.Sleep(50 * time.Millisecond) {
+		g.mu.Lock()
+		left = len(g.members) > 0
+		g.mu.Unlock()
 	}
 }
 
-// WithKey returns the member that a request is for.
+// WithKey returns the member that a request is for. A new version comes before the old one, which only ends its answers.
 func (g *Group) WithKey(key string) *Member {
+	sum := sha256.Sum256([]byte(key))
+	sent := hex.EncodeToString(sum[:])
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, m := range g.members {
-		if !m.retired && (m.Alone || subtle.ConstantTimeCompare([]byte(m.Key), []byte(key)) == 1) {
+		if slices.Contains(g.keys[m.Name], sent) {
 			return m
 		}
 	}
@@ -159,6 +172,11 @@ func (g *Group) Enter(ctx context.Context, m *Member, ifFree bool) (*turn, error
 	t := &turn{member: m, came: time.Now(), result: make(chan error, 1), ifFree: ifFree}
 	g.mu.Lock()
 	limit := seconds(m.WaitS)
+	if m.Alone && m.server != nil && m.server.wait > limit { // in a sleep group, requests also wait during a pause
+		m.counts.waited(0, errNoRoom)
+		g.mu.Unlock()
+		return nil, errNoRoom
+	}
 	g.queue = append(g.queue, t)
 	g.plan()
 	g.mu.Unlock()
@@ -459,15 +477,24 @@ func (g *Group) awaitProgress(m *Member, s *server, began time.Time) {
 // the waiting ones, so that another copy can answer them, and later ends the server.
 func (g *Group) watch(m *Member, s *server) {
 	var page string
+	var queue backlog
 	changed, tested := time.Now(), false
 	for !s.ended() {
 		g.mu.Lock()
 		owesProgress := s.requests > 0 && (m.state == awake || m.state == leaving) || s.frozen.Err() != nil
+		if !owesProgress {
+			s.wait = 0
+		}
 		g.mu.Unlock()
 		if !owesProgress {
-			changed, tested = time.Now(), false
-		} else if now := s.metrics(ofEngine); now != page && now != "" {
-			page, changed, tested = now, time.Now(), false
+			queue, changed, tested = backlog{}, time.Now(), false
+		} else if now := s.metrics(ofEngine); now != "" {
+			if now != page {
+				page, changed, tested = now, time.Now(), false
+			}
+			g.mu.Lock()
+			s.wait = queue.wait(now, seconds(m.WaitS))
+			g.mu.Unlock()
 		}
 		silent := time.Since(changed)
 		if silent > testAfter && !tested {

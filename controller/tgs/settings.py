@@ -68,10 +68,12 @@ class SleepGroup:
 
 @dataclass(frozen=True)
 class Queries:
-    """PromQL. The first two return one series per deployment, the last two one per GPU."""
+    """PromQL. The first four return one series per deployment, the last two one per GPU."""
 
     requests_per_second: str
     requests_in_progress: str
+    wait_in_copy_s: str  # of a request inside a copy, before it runs
+    copies: str  # that run, the sleeping ones too
     gpu_utilization: str  # 0 to 1
     gpu_memory_used_gb: str
 
@@ -103,7 +105,7 @@ class Router:
 class Placement:
     """Starting values of the tier and floor rules."""
 
-    history_days: int = 14
+    history_days: int = 7  # a deployment is new until so much is measured. 0: none is, and the past sets no floor
     idle_after_minutes: int = 10
     idle_share: float = 0.5
     slice_weights_share: float = 0.5  # of a slice, that the weights may fill: the rest is for the KV cache
@@ -117,8 +119,9 @@ class Scaler:
     mode: Literal["pause", "dry_run", "act"] = "dry_run"
     headroom_scope: Literal["no-outage", "all"] = "no-outage"
     add_at_load: float = 0.7
-    remove_below_load: float = 0.3
-    remove_after_minutes: int = 30
+    add_at_wait: float = 0.3  # or when requests wait inside the copies for this share of the accepted wait
+    load_after_removal: float = 0.6  # a copy leaves when the others would have had at most this load
+    remove_after_minutes: int = 30  # in each of so many minutes
     actions_per_minute: int = 4
     start_timeout_minutes: int = 15  # until a new copy or a sleeping model answers
     failed_after_minutes: int = 3  # without an answer, a copy or a machine counts as failed
@@ -135,6 +138,7 @@ class Company:
     image: str = "tgs-gpu:v1"  # built from gpu-proxy/Dockerfile
     model_cache: str = "/srv/hf-cache"  # Hugging Face cache on each GPU machine
     first_port: int = 9000  # GPU 0 listens here, GPU 3 on 9030, slice 1 of GPU 6 on 9061
+    max_restart_limit_s: float = 300  # that a record may ask for
     placement: Placement = field(default_factory=Placement)
     scaler: Scaler = field(default_factory=Scaler)
 
@@ -152,14 +156,6 @@ class Company:
 
 
 # --- Deployment records -----------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Capacity:
-    """Load test of one copy: what it serves within the latency that its users accept."""
-
-    rps: float
-    concurrent: int
 
 
 @dataclass(frozen=True)
@@ -186,18 +182,17 @@ class Deployment:
     sleep_groups: tuple[str, ...] = ()  # where it sleeps: the main copy, then the second copy
     awake_memory_gb: float | None = None  # in a sleep group: weights and KV cache
     compose_file: str | None = None  # the team's own, on the GPU machines, in place of the one that `tgs` writes
-    placed_on: tuple[str, ...] = ()  # machine of each copy that runs today
     serving_flags: tuple[str, ...] = ()
     gpus_per_copy: int = 1
-    new: bool = False  # no traffic history yet
     weights_gb: float | None = None
     gpu_memory_gb: float | None = None  # held by one copy today
-    capacity: Capacity | None = None
+    average_rps: float | None = None  # the average traffic: one copy is large enough for it
+    peak_to_average: float | None = None  # how many times the average the peak is: so many copies are planned
     copy_start_s: float | None = None  # load reaches the limit → the new copy serves
-    needs_isolation: bool | None = None
+    may_share: bool = False  # a GPU with models of other teams, while it is mostly idle
     outage_accepted: bool | None = None
-    accepted_wait_s: float = 10.0  # for a sleeping model, before the request is refused
-    forecast_peak_rps: float | None = None
+    accepted_wait_s: float = 10.0  # for a wake, or inside a full copy, before the request is refused
+    restart_limit_s: float = 60.0  # for the answers in progress, when a copy has to stop
     priority: Literal[1, 2, 3] = 2
     warm_up: WarmUp = WarmUp("/v1/completions", {"prompt": "warm up", "max_tokens": 1})
 
@@ -214,7 +209,6 @@ class ManagedDeployment(Deployment):
     engine: Literal["vllm"]  # its metrics show when a copy has no requests left
     tier: Tier = field()  # field() takes away the default that Deployment gives
     copies: int | Literal["auto"] = field()
-    capacity: Capacity = field()
     outage_accepted: bool = field()
 
 
@@ -223,8 +217,9 @@ class ScaledDeployment(ManagedDeployment):
     """The scaler sets the number of its copies."""
 
     copies: Literal["auto"] = field()
+    average_rps: float = field()
+    peak_to_average: float = field()
     copy_start_s: float = field()
-    forecast_peak_rps: float = field()
 
 
 def managed(deployments: dict[str, Deployment]) -> dict[str, ManagedDeployment]:
@@ -247,6 +242,7 @@ def room_gb(company: Company, group: str, deployments: dict[str, Deployment]) ->
 
 # --- Loading ----------------------------------------------------------------
 
+MIN_KEY_LENGTH = 16
 _NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 
 
@@ -269,8 +265,8 @@ def load_company(path: Path) -> Company:
             raise SettingsError(f"{where}: unknown machine {group.machine!r}")
         _claim(owners, group.machine, group.gpu, company.machines[group.machine], where)
     rule = company.scaler
-    if not 0 < 2 * rule.remove_below_load <= rule.add_at_load < 1:  # else the last copy left would call for a second
-        raise SettingsError(f"{path}: scaler: remove_below_load must be at most half of add_at_load, both 0 to 1")
+    if not 0 < rule.load_after_removal < rule.add_at_load < 1:  # else the copies left would call for another one
+        raise SettingsError(f"{path}: scaler: load_after_removal must be under add_at_load, both between 0 and 1")
     return company
 
 
@@ -302,15 +298,30 @@ def load_deployments(path: Path, company: Company) -> dict[str, Deployment]:
     return records
 
 
+def load_keys(path: Path) -> dict[str, tuple[str, ...]]:
+    """By deployment, the keys that its clients may send. A person may change this file."""
+    keys = _build(dict[str, tuple[str, ...]], _read(path), str(path))
+    every = [key for values in keys.values() for key in values]
+    if any(len(key) < MIN_KEY_LENGTH for key in every):
+        raise SettingsError(f"{path}: a key has at least {MIN_KEY_LENGTH} characters")
+    if len(set(every)) < len(every):  # a sleep group finds the deployment by the key
+        raise SettingsError(f"{path}: a key is for one deployment only")
+    return keys
+
+
 def _check_record(d: Deployment, company: Company, where: str) -> None:
     if not _NAME.fullmatch(d.name):
         raise SettingsError(f"{where}: a name has only a-z, 0-9 and -, as it becomes a host name")
     if d.gpu_type not in company.gpu_types:
         raise SettingsError(f"{where}: unknown gpu_type {d.gpu_type!r}")
-    if d.gpus_per_copy < 1 or (d.capacity and 0 in (d.capacity.rps, d.capacity.concurrent)):
-        raise SettingsError(f"{where}: gpus_per_copy and capacity must be above 0")
-    if unknown := set(d.placed_on) - set(company.machines):
-        raise SettingsError(f"{where}: unknown machines {sorted(unknown)}")
+    if d.gpus_per_copy < 1 or d.average_rps == 0:
+        raise SettingsError(f"{where}: gpus_per_copy and average_rps must be above 0")
+    if d.peak_to_average is not None and d.peak_to_average < 1:
+        raise SettingsError(f"{where}: peak_to_average must be at least 1: a peak is not under the average")
+    if d.accepted_wait_s < 1:
+        raise SettingsError(f"{where}: accepted_wait_s must be at least 1")
+    if d.restart_limit_s > company.max_restart_limit_s:
+        raise SettingsError(f"{where}: restart_limit_s is above max_restart_limit_s, {company.max_restart_limit_s:g}")
     if d.tier == "warm_slice" and (d.slice is None or d.gpus_per_copy != 1):
         raise SettingsError(f"{where}: a warm_slice needs `slice`, and a copy has only one")
     if d.tier == "sleep_group" and not d.sleep_groups:
@@ -324,8 +335,11 @@ def _check_record(d: Deployment, company: Company, where: str) -> None:
             raise SettingsError(f"{where}: no machine gives `tgs` {d.gpus_per_copy} x {d.device_kind}")
         if d.copies != "auto" and d.copies < (1 if d.outage_accepted else 2):
             raise SettingsError(f"{where}: `copies` must be at least 1, and 2 when no outage is accepted")
-    if (d.sleep_groups or isinstance(d, ManagedDeployment)) and "--disable-log-stats" in d.serving_flags:
-        raise SettingsError(f"{where}: must not use --disable-log-stats: its metrics show that it works")
+    if d.sleep_groups or isinstance(d, ManagedDeployment):
+        if "--disable-log-stats" in d.serving_flags:
+            raise SettingsError(f"{where}: must not use --disable-log-stats: its metrics show that it works")
+        if any(flag.split("=")[0] == "--api-key" for flag in d.serving_flags):
+            raise SettingsError(f"{where}: must not use --api-key: its keys are in keys.json, see `tgs files`")
     if d.sleep_groups:
         _check_sleeper(d, company, where)
 
@@ -336,10 +350,10 @@ def _check_sleeper(d: Deployment, company: Company, where: str) -> None:
     machines = [company.sleep_groups[group].machine for group in d.sleep_groups]
     if len(machines) > 2 or len(set(machines)) < len(machines):
         raise SettingsError(f"{where}: sleep_groups takes a main copy and a second copy, on two machines")
-    if d.needs_isolation or d.engine != "vllm" or d.gpus_per_copy != 1:
-        raise SettingsError(f"{where}: a sleep group is for vLLM, for one GPU, and not for needs_isolation")
-    if d.weights_gb is None or d.awake_memory_gb is None or not d.accepted_wait_s:
-        raise SettingsError(f"{where}: a sleep group needs weights_gb, awake_memory_gb and an accepted_wait_s above 0")
+    if not d.may_share or d.engine != "vllm" or d.gpus_per_copy != 1:
+        raise SettingsError(f"{where}: a sleep group is for vLLM on one GPU, and needs `may_share: true` from its team")
+    if d.weights_gb is None or d.awake_memory_gb is None:
+        raise SettingsError(f"{where}: a sleep group needs weights_gb and awake_memory_gb")
 
 
 def _check_group(name: str, company: Company, deployments: dict[str, Deployment], where: str) -> None:

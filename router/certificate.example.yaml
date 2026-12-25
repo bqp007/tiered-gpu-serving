@@ -1,0 +1,7 @@
+# HTTPS with your certificate for *.<router.domain>. See README.md.
+tls:
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /etc/traefik/certificates/router.crt  # with the certificates between yours and the authority's
+        keyFile: /etc/traefik/certificates/router.key

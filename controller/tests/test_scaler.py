@@ -22,6 +22,8 @@ class Metrics:
     def __init__(self):
         self.silent = False
         self.past_rps = 6.0
+        self.new = False  # half of the history is missing
+        self.rps = {"chat-large": 6.0, "chat-small": 1.0}  # now
         self.busy = {"chat-small": 0}  # of the last 31 minutes, those with a request; None: all are unknown
         self.days_asked = []
 
@@ -30,11 +32,14 @@ class Metrics:
             raise PrometheusError("no answer")
         if end - start > timedelta(days=1):
             self.days_asked.append((end - start).days)
-            return {name: Traffic([self.past_rps] * 60, [0.0] * 60) for name in names}
+            new = [math.nan] * (60 if self.new else 0)
+            return {name: Traffic(new + [self.past_rps] * 60, [0.0] * 60, [0.0] * 60) for name in names}
         minutes = {name: self.busy.get(name, 31) for name in names}
-        unknown = Traffic([math.nan] * 31, [math.nan] * 31)
+        nothing = [math.nan] * 31
         return {
-            name: unknown if busy is None else Traffic([6.0] * 31, [1.0] * busy + [0.0] * (31 - busy))
+            name: Traffic(nothing, nothing, nothing)
+            if busy is None
+            else Traffic([self.rps[name]] * 31, [1.0] * busy + [0.0] * (31 - busy), nothing)
             for name, busy in minutes.items()
         }
 
@@ -97,6 +102,7 @@ def test_it_waits_while_no_record_asks_for_copies(acting, world, tmp_path):
 
 
 def test_a_broken_settings_file_or_missing_metrics_never_stops_a_copy(acting, world, metrics, edit):
+    metrics.rps["chat-large"] = 9.0  # enough for three copies
     urls = [world.add("gpu-a.internal"), world.add("gpu-a.internal", ("1",)), world.add("gpu-b.internal")]
     world.route_to(*urls)
     acting.round(NOW)
@@ -114,7 +120,7 @@ def test_the_route_goes_to_both_traefiks_even_when_one_is_down(acting, world):
     world.silent.add("router-1.internal")
     [action] = acting.round(NOW)["actions"]
     assert action["do"] == "setroute" and "router-1.internal" in action["error"]
-    assert len(world.routes["router-2.internal"]["chat-large"][0]) == 2
+    assert len(world.routes["router-2.internal"]["chat-large"]) == 2
 
 
 @pytest.mark.parametrize("silent", [{f"gpu-{m}.internal" for m in "abcd"}, {"router-1.internal", "router-2.internal"}])
@@ -138,7 +144,7 @@ def test_a_copy_joins_the_route_only_when_its_own_model_answers(acting, world):
     assert world.requests == []
     world.answers_as = None
     acting.round(NOW)
-    assert world.routes["router-1.internal"]["chat-large"] == (urls, 48)
+    assert world.routes["router-1.internal"]["chat-large"] == urls
 
 
 def test_a_crashed_copy_is_stopped_and_replaced(acting, world):
@@ -146,6 +152,30 @@ def test_a_crashed_copy_is_stopped_and_replaced(acting, world):
     acting.round(NOW)
     assert ("gpu-b.internal", "stop chat-large 2") in world.requests
     assert ("gpu-b.internal", "start chat-large 0") in world.requests
+
+
+def test_a_new_deployment_has_all_planned_copies_until_its_history_is_measured(acting, world, metrics):
+    metrics.new, metrics.rps["chat-large"] = True, 0.1
+
+    def copies():
+        for _ in range(3):
+            acting.round(NOW)
+            world.up |= {f"http://{address}:{c['port']}" for address, cs in world.copies.items() for c in cs}
+        return sum(copy["deployment"] == "chat-large" for copies in world.copies.values() for copy in copies)
+
+    world.in_progress = 0
+    assert copies() == 4
+    metrics.new = False
+    assert acting.round(NOW + timedelta(hours=23))["actions"] == []
+    routes = [a for a in acting.round(NOW + timedelta(days=1))["actions"] if a["do"] == "setroute"]
+    # One copy at a time. `chat-small` had its planned copies too, and may share a GPU now.
+    assert {a["deployment"]: len(a["urls"]) for a in routes} == {"chat-large": 3, "chat-small": 1}
+
+
+def test_without_a_history_to_wait_for_nothing_is_new(scaler, metrics, edit):
+    metrics.new = True
+    edit("company", "scaler:", "placement: {history_days: 0}\nscaler:")
+    assert len(scaler.round(NOW)["actions"]) == 2 and metrics.days_asked == []
 
 
 def test_floors_are_measured_again_each_day(scaler, metrics):
@@ -160,19 +190,19 @@ def test_floors_stay_when_they_cannot_be_measured_again_and_change_with_the_reco
     metrics.silent = True
     later = NOW + timedelta(days=2)
     assert "actions" in scaler.round(later)
-    edit("deployments", "capacity: {rps: 6,", "capacity: {rps: 1,")
-    assert len(scaler.round(later)["actions"]) == 2  # the old floor no longer counts, and the least one is 2 as well
+    edit("deployments", "average_rps: 6", "average_rps: 2.5")
+    assert scaler.round(later) is None  # the old floor no longer counts, and the least one is 2 as well
     metrics.silent = False
-    assert len(scaler.round(later)["actions"]) == 4  # floor 9: as many starts as one minute allows
+    assert len(scaler.round(later)["actions"]) == 4
 
 
 def test_floors_are_measured_again_when_their_rule_changes(scaler, metrics, edit):
     scaler.round(NOW)
-    edit("company", "headroom_scope: no-outage", "headroom_scope: no-outage\n  add_at_load: 0.6")
-    edit("company", "scaler:", "placement: {history_days: 7}\nscaler:")
+    edit("company", "headroom_scope: no-outage", "headroom_scope: no-outage\n  add_at_load: 0.65")
+    edit("company", "scaler:", "placement: {history_days: 3}\nscaler:")
     scaler.round(NOW)
     scaler.round(NOW)
-    assert metrics.days_asked == [14, 7]
+    assert metrics.days_asked == [7, 3]
 
 
 def test_a_shortage_is_logged_each_minute_and_its_end_once(acting, world):
@@ -207,6 +237,6 @@ def test_a_sleeping_deployment_gets_a_device_for_as_long_as_it_is_too_busy_to_sh
 
     world.in_progress = 0
     assert after(15) == []
-    assert after(16) == ["start chat-small 4"] + ["route chat-small 32 http://gpu-d.internal:9040"] * 2
+    assert after(16) == ["start chat-small 4"] + ["route chat-small http://gpu-d.internal:9040"] * 2
     assert after(None) == []  # without metrics, nobody knows that it is quiet
-    assert after(15) == ["route chat-small 32"] * 2 + ["stop chat-small 4"]
+    assert after(15) == ["route chat-small"] * 2 + ["stop chat-small 4"]

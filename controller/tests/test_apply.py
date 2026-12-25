@@ -32,7 +32,7 @@ class Command:
     def has_a_copy(self, on="gpu-c.internal", device="4", **options):
         """Of its own, and in the route."""
         url = self.world.add(on, (device,), "chat-small", **options)
-        self.world.route_to(url, deployment="chat-small", limit=32)
+        self.world.route_to(url, deployment="chat-small")
         return url
 
     @property
@@ -46,13 +46,21 @@ def command(company, deployments):
 
 
 def test_a_sleeping_deployment_gets_a_copy_of_its_own(command):
-    chat = command("dedicated")
+    chat = command("dedicated", copies=1)
     chat.run()
     [start, *routes] = chat.world.requests
     assert start == ("gpu-d.internal", "start chat-small 4")  # the fuller machine
     assert {address for address, _ in routes} == {"router-1.internal", "router-2.internal"}
-    assert {request for _, request in routes} == {"route chat-small 32 http://gpu-d.internal:9040"}
+    assert {request for _, request in routes} == {"route chat-small http://gpu-d.internal:9040"}
     assert "copies of its own after: 1 on A100-80GB" in chat.said[0] and chat.said[-1] == "chat-small: done"
+
+
+def test_with_copies_auto_it_starts_with_all_planned_copies_and_the_scaler_goes_on_from_there(command):
+    chat = command("dedicated", copies="auto")  # its peak is twice the average
+    chat.run()
+    assert "copies of its own after: 2 on A100-80GB" in chat.said[0]
+    urls = "http://gpu-c.internal:9040 http://gpu-d.internal:9040"
+    assert chat.requests == ["start chat-small 4"] * 2 + [f"route chat-small {urls}"] * 2
 
 
 def test_a_copy_goes_when_the_deployment_sleeps_again(command):
@@ -61,14 +69,14 @@ def test_a_copy_goes_when_the_deployment_sleeps_again(command):
     chat.run()
     assert "after: none, it sleeps" in chat.said[0]
     assert chat.world.requests[-1] == ("gpu-c.internal", "stop chat-small 4")  # after both routers let it go
-    assert chat.requests[:-1] == ["route chat-small 32"] * 2
+    assert chat.requests[:-1] == ["route chat-small"] * 2
 
 
 def test_with_copies_auto_the_scaler_decides_when_a_lent_copy_goes(command):
     chat = command("sleep_group", copies="auto")
     chat.has_a_copy()
     chat.run()
-    assert chat.requests == [] and "1 on A100-80GB, until the scaler takes it back" in chat.said[0]
+    assert chat.requests == [] and "1 on A100-80GB, until the scaler takes them back" in chat.said[0]
 
 
 @pytest.mark.parametrize("has_a_gpu", [True, False])
@@ -136,7 +144,7 @@ def test_it_is_not_done_while_a_new_copy_does_not_answer(command):
 def test_it_is_not_done_while_the_requests_of_a_copy_that_has_to_go_are_unknown(command, tier, devices):
     chat = command(tier, copies=1)
     urls = [chat.has_a_copy(device=device) for device in devices]
-    chat.world.route_to(*urls, deployment="chat-small", limit=32)
+    chat.world.route_to(*urls, deployment="chat-small")
     chat.world.silent |= {f"{url}/metrics" for url in urls}
     chat.after[2] = chat.world.silent.clear
     chat.run()
@@ -235,7 +243,7 @@ def _old_files(world):
     ],
 )
 def test_when_it_cannot_reach_its_goal_it_changes_nothing(command, before, options, message):
-    chat = command("dedicated")
+    chat = command("dedicated", copies=1)
     if before:
         before(chat.world)
     with pytest.raises(NotApplied, match=message):
@@ -244,7 +252,7 @@ def test_when_it_cannot_reach_its_goal_it_changes_nothing(command, before, optio
 
 
 def test_a_new_copy_that_does_not_start_is_removed_and_reported(command):
-    chat = command("dedicated")
+    chat = command("dedicated", copies=1)
 
     def crash():
         chat.world.copies["gpu-d.internal"][0]["state"] = "stopped"

@@ -28,6 +28,7 @@ from common import MODELS, ask, facts, gpu_gb, percentiles, ram_gb, request_for,
 
 from tgs import settings as tgs
 from tgs.commands.files import write_files
+from tgs.settings import load_keys
 
 FILE = "sleep_groups"  # of the results
 MAIN_IN_ONE = ("chat-35b", "chat-4b")  # the other models have their main copy in group "two"
@@ -51,7 +52,8 @@ class Machine:
 
     def start(self) -> None:
         # tini does what `init: true` does in the compose file: it reaps the engine processes.
-        command = ["tini", "-s", "--", "tgs-gpu", "-settings", str(self.settings), "-listen", self.address]
+        files = ["-settings", str(self.settings), "-keys", str(self.settings.parents[2] / "keys/keys.json")]
+        command = ["tini", "-s", "--", "tgs-gpu", *files, "-listen", self.address]
         env = os.environ | {"VLLM_SERVER_DEV_MODE": "1", "CUDA_VISIBLE_DEVICES": str(self.gpu)}
         with open(self.log, "a") as log:
             self.process = subprocess.Popen(command, stdout=log, stderr=log, env=env, start_new_session=True)
@@ -122,7 +124,7 @@ class Fleet:
         memory_gb = 80
         for_other_group = 0 if gpus > 1 else memory_gb / 2  # two groups on one GPU: half of it each
         self.company = tgs.Company(
-            prometheus=tgs.Prometheus("", tgs.Queries("", "", "", "")),
+            prometheus=tgs.Prometheus("", tgs.Queries("", "", "", "", "", "")),
             gpu_types={"gpu": tgs.GpuType(memory_gb)},
             machines={"here": tgs.Machine("127.0.0.1", "gpu", 2)},
             router=tgs.Router("models.internal", (tgs.RouterInstance("router", ""),)),
@@ -134,8 +136,8 @@ class Fleet:
             path, body = request_for(name, tokens=1)
             body = {k: v for k, v in body.items() if k not in ("model", "stream")}
             self.records[name] = tgs.Deployment(
-                name=name, team="benchmark", model=model.repo, engine="vllm", gpu_type="gpu", tier="sleep_group",
-                weights_gb=model.weights_gb, awake_memory_gb=model.cap_gb,
+                name=name, team="benchmark", model=model.repo, engine="vllm", gpu_type="gpu",
+                tier="sleep_group", may_share=True, weights_gb=model.weights_gb, awake_memory_gb=model.cap_gb,
                 serving_flags=model.flags, warm_up=tgs.WarmUp(path, body),
             )  # fmt: skip
         self.write(names)
@@ -159,14 +161,15 @@ class Fleet:
             order = ("one", "two") if name in MAIN_IN_ONE else ("two", "one")  # the main copy first
             records[name] = replace(self.records[name], sleep_groups=tuple(g for g in order if name in members[g]))
         write_files(self.company, records, self.files)
+        self.keys = load_keys(self.files / "keys.json")
 
     def main(self, name: str) -> Machine:
         return self.one if name in MAIN_IN_ONE else self.two
 
     async def ask(self, s: aiohttp.ClientSession, name: str, tokens: int = 100) -> dict:
         at = time.time()
-        host = {"Host": f"{name}.{self.company.router.domain}"}
-        answer = await ask(s, "http://127.0.0.1:80", *request_for(name, tokens), host)
+        headers = {"Host": f"{name}.{self.company.router.domain}", "Authorization": f"Bearer {self.keys[name][0]}"}
+        answer = await ask(s, "http://127.0.0.1:80", *request_for(name, tokens), headers)
         return {"at": round(at, 2), "name": name} | answer
 
     async def until_answered(self, s: aiohttp.ClientSession, name: str) -> dict:

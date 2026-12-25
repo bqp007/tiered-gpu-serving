@@ -5,10 +5,10 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-
-from ..settings import Capacity
+from itertools import takewhile
 
 MINUTES_A_DAY = 24 * 60
+GAP_SHARE = 0.1  # of the history: a longer time without data at its start means that the deployment is new
 
 
 @dataclass(frozen=True)
@@ -17,6 +17,7 @@ class Traffic:
 
     rps: Sequence[float]
     in_progress: Sequence[float]
+    wait_s: Sequence[float]  # inside a copy, before a request runs. nan also when no request came
 
     @property
     def known_minutes(self) -> int:
@@ -31,16 +32,22 @@ class Traffic:
         known = [v for v in self.rps if not math.isnan(v)]
         return sum(known) / len(known) if known else 0.0
 
+    @property
+    def complete(self) -> bool:
+        """Was the deployment measured from the start on?"""
+        return sum(1 for _ in takewhile(math.isnan, self.rps)) <= GAP_SHARE * len(self.rps)
+
     def until(self, minute: int, before: int) -> Traffic:
         """That minute and the ones `before` it. Nothing is known of the time before the first one."""
 
         def part(values: Sequence[float]) -> list[float]:
             return [values[i] if i >= 0 else math.nan for i in range(minute - before, minute + 1)]
 
-        return Traffic(part(self.rps), part(self.in_progress))
+        return Traffic(part(self.rps), part(self.in_progress), part(self.wait_s))
 
-    def demands(self, capacity: Capacity) -> list[float]:
-        return [demand(rps, busy, capacity) for rps, busy in zip(self.rps, self.in_progress, strict=True)]
+    def demands(self, average_rps: float) -> list[float]:
+        """In copies' worth of traffic: one copy is large enough for the average that the record states."""
+        return [rps / average_rps for rps in self.rps]
 
 
 def active_minutes(traffic: Traffic, idle_after: int) -> list[bool]:
@@ -58,9 +65,3 @@ def idle_share(traffic: Traffic, idle_after: int) -> float:
     active = active_minutes(traffic, idle_after)
     known = [a for a, rps in zip(active, traffic.rps, strict=True) if not math.isnan(rps)]
     return known.count(False) / len(known) if known else 0.0
-
-
-def demand(rps: float, in_progress: float, capacity: Capacity) -> float:
-    """Copies' worth of work. Requests in progress count too: finished requests stop rising at overload."""
-    values = [v for v in (rps / capacity.rps, in_progress / capacity.concurrent) if not math.isnan(v)]
-    return max(values, default=math.nan)

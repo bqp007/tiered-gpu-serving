@@ -1,5 +1,5 @@
 """The scaler from the first day on: scenarios in order, in the running simulation, at the scaler's real pace of one
-round a minute. See simulation/README.md. One copy of chat-large serves 4 requests per second and 16 at once."""
+round a minute. See simulation/README.md. One copy of chat-large serves 4 requests per second, 8 at once."""
 
 import time
 from collections.abc import Callable
@@ -56,7 +56,7 @@ def test_a_copy_started_by_hand_serves_until_those_of_the_scaler_do(simulation):
     options = ["--name", "by-hand", "-p", "9050:8000", "-e", "FAKE_VLLM_DIR=/tmp", "--entrypoint", "vllm"]
     simulation.on("gpu-a", "docker", "run", "-d", *options, "tgs-gpu:v1", *vllm)
     for router in ("router-1", "router-2"):
-        simulation.on(router, "env", f"SSH_ORIGINAL_COMMAND=route {NAME} 16 http://gpu-a:9050", "tgs-machine")
+        simulation.on(router, "env", f"SSH_ORIGINAL_COMMAND=route {NAME} http://gpu-a:9050", "tgs-machine")
     simulation.wait(
         "the dry run logs what it would do", lambda: any(e.get("actions") for e in simulation.scaler_log(first))
     )
@@ -92,16 +92,22 @@ def test_traffic_grows_then_falls_while_long_answers_continue(simulation):
     assert set(simulation.answers(NAME, began)) <= {200, 429}  # requests come at random: a few can be too many at once
 
 
-def test_more_requests_at_once_than_the_copies_can_take_get_429(simulation):
-    seen = simulation.burst(NAME, 60, hold_s=3)
-    assert set(seen) == {200, 429} and 16 <= seen[200] <= 32, seen  # two copies, 16 at once each
+def test_far_more_requests_than_the_copies_can_serve_get_429_and_wait_for_nothing(simulation):
+    began = time.time()
+    simulation.traffic(chat_large=20)  # two copies serve 8
+    time.sleep(30)
+    simulation.traffic(chat_large=0.5)
+    time.sleep(15)
+    answers = simulation.answers(NAME, began)
+    print(f"\n    answers: {dict(answers)}, longest wait {longest_wait(simulation, began):.1f} s", end="")
+    assert answers.keys() == {200, 429} and longest_wait(simulation, began) < 12  # 5 s accepted, and some that queued
+    simulation.wait("two copies are left", lambda: balanced(simulation, 2), minutes=15)
 
 
 def test_a_crashed_copy_is_replaced(simulation):
     began, place = time.time(), simulation.running()[0]
     simulation.on(place.split(":")[0], "docker", "kill", container(place))
-    # The burst of the scenario before can have added a third copy, which leaves after some minutes.
-    simulation.wait("two copies serve again", lambda: balanced(simulation, 2), minutes=7)
+    simulation.wait("two copies serve again", lambda: balanced(simulation, 2))
     errors = {status: n for status, n in simulation.answers(NAME, began).items() if status != 200}
     print(f"\n    errors: {errors}", end="")
     assert set(errors) <= {"cut"} and sum(errors.values()) <= 4  # answers that had begun on the copy
@@ -276,9 +282,11 @@ def test_a_broken_gpu_and_one_that_someone_else_uses_are_left_out(simulation):
         fault.unlink()
 
 
-def test_the_floor_is_learned_from_the_traffic_of_the_past(simulation):
+def test_all_planned_copies_run_until_the_history_is_measured(simulation):
     simulation.wait("two copies are left from before", lambda: balanced(simulation, 2), minutes=12)
     simulation.edit("company.yaml", "history_days: 0", "history_days: 1")
-    simulation.wait("enough copies stay for the fastest rise it saw", lambda: len(simulation.running()) >= 4, minutes=5)
+    simulation.wait("it is new, so all four run", lambda: balanced(simulation, 4), minutes=5)
+    time.sleep(240)
+    assert balanced(simulation, 4)  # however little traffic there is
     simulation.edit("company.yaml", "history_days: 1", "history_days: 0")
-    simulation.wait("without that history, two are left", lambda: balanced(simulation, 2), minutes=12)
+    simulation.wait("two are left", lambda: balanced(simulation, 2), minutes=12)

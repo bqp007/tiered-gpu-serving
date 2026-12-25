@@ -10,6 +10,7 @@ from pathlib import Path
 from .commands import check, replay, report, scaler
 from .commands.apply import NotApplied, apply
 from .commands.files import FOLDER, write_files
+from .commands.remove import NotRemoved, remove
 from .connections.observer import Observer
 from .connections.prometheus import PrometheusError
 from .settings import Company, SettingsError, load_company, load_deployments, scaled
@@ -33,6 +34,10 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("deployment")
     one.add_argument("--yes", action="store_true", help="do not ask before the first change")
 
+    gone = commands.add_parser("remove", help="stop all copies of a deployment whose record is deleted")
+    gone.add_argument("deployment")
+    gone.add_argument("--yes", action="store_true", help="do not ask first")
+
     scaling = commands.add_parser("scaler", help="run the scaler, or replay past traffic through it")
     scaling.add_argument("action", choices=["run", "replay"])
 
@@ -42,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return _run(args)
-    except (SettingsError, PrometheusError, NotApplied) as error:
+    except (SettingsError, PrometheusError, NotApplied, NotRemoved) as error:
         print(f"tgs: {error}", file=sys.stderr)
         return 1
 
@@ -71,6 +76,9 @@ def _run(args: argparse.Namespace) -> int:
         return 0
     if args.command == "apply":
         apply(company, deployments, args.deployment, Observer(), lambda text: args.yes or _confirmed(text))
+        return 0
+    if args.command == "remove":
+        remove(company, deployments, args.deployment, Observer(), lambda text: args.yes or _confirmed(text))
         return 0
     if args.action == "replay":
         return replay.main(_looking_back(company, args.days), scaled(deployments))

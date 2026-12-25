@@ -37,6 +37,8 @@ def _metrics(company: Company, deployments: dict[str, Deployment]) -> Found:
     for name, labels, expected in [
         ("requests_per_second", (source.deployment_label,), deployments),
         ("requests_in_progress", (source.deployment_label,), deployments),
+        ("wait_in_copy_s", (source.deployment_label,), deployments),
+        ("copies", (source.deployment_label,), deployments),
         ("gpu_utilization", machine_and_gpu, company.machines),
         ("gpu_memory_used_gb", machine_and_gpu, company.machines),
     ]:
@@ -91,7 +93,8 @@ def _records(company: Company, deployments: dict[str, Deployment], observer: Obs
             problem = f"differ from its record: run `tgs apply {name}`"
         yield f"{name}: copies", problem
     extra = {copy.deployment for copy in fleet.copies} - set(managed(deployments))
-    yield "copies without `copies` in a record", _missing("still run, and nothing here stops them:", extra, ())
+    problem = _missing("still run: `tgs remove <name>` stops them, or add `copies` to the record:", extra, ())
+    yield "copies without `copies` in a record", problem
 
 
 def _missing(text: str, wanted: Iterable, found: Iterable) -> str | None:

@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from http.client import HTTPException
 from typing import Any
 
-from ..fleet import Action, Fleet, SetRoute, Start, free_devices
+from ..fleet import Action, Fleet, RemoveRoute, SetRoute, Start, free_devices
 from ..settings import Company, Deployment, Machine
 from . import routes
 from .health import Health, Seen
@@ -116,8 +116,10 @@ class Observer:
     def act(self, company: Company, action: Action) -> str:
         """The last log lines of a copy that it stopped, else nothing."""
         user = company.scaler.ssh_user
-        if isinstance(action, SetRoute):
-            request = f"route {action.deployment} {action.limit} {' '.join(action.urls)}"
+        if isinstance(action, SetRoute | RemoveRoute):
+            request = f"unroute {action.deployment}"
+            if isinstance(action, SetRoute):
+                request = " ".join(["route", action.deployment, *action.urls])
             errors = []
             for instance in company.router.instances:
                 try:

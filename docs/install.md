@@ -39,10 +39,10 @@ A team that uses only sleep groups needs neither `tgs-machine` nor the SSH key.
 
 3. Run `tgs files` on the control machine. It writes one folder for each machine to `out/machines/`. Copy the folder of
    this machine to `/etc/tiered-gpu-serving`. All files there must belong to root: who can change them can start any
-   container. With a tool that also deletes old files, keep the two kinds of files that are made on the machine:
+   container. With a tool that also deletes old files, keep the files that are made on the machine:
 
    ```sh
-   rsync -a --no-owner --no-group --delete --exclude .env --exclude '*.copies.yaml' \
+   rsync -a --no-owner --no-group --delete --exclude .env --exclude '*.copies.yaml' --exclude 'certificate*' \
        out/machines/<machine>/ root@<machine>:/etc/tiered-gpu-serving/
    ```
 

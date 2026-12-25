@@ -8,12 +8,13 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yaml
 
 SIMULATION = Path(__file__).parent
 STATE = SIMULATION / "state"
 MACHINES = ("gpu-a", "gpu-b", "gpu-c", "gpu-d")
 FOLDER = "/etc/tiered-gpu-serving"  # of `tgs files`, on each machine
-ANSWERED_WITHIN_S = 7  # the longest accepted wait and one answer
+ANSWERED_WITHIN_S = 10  # the longest accepted wait, one answer, and the router's two more attempts
 
 
 class Simulation:
@@ -42,6 +43,14 @@ class Simulation:
         path.write_text(text.replace(old, new))
         self.copy_files()
 
+    def delete_record(self, deployment: str) -> str:
+        """Returns the file as it was."""
+        path = STATE / "settings/deployments.yaml"
+        before = path.read_text()
+        records = [d for d in yaml.safe_load(before)["deployments"] if d["name"] != deployment]
+        path.write_text(yaml.safe_dump({"deployments": records}))
+        return before
+
     def copy_files(self, *machines: str) -> None:
         """Run `tgs files`, then copy the folders of these machines, or of all."""
         settings = ("--settings", "/state/settings", "files", "--out", "/state/files")
@@ -49,8 +58,8 @@ class Simulation:
         for machine in machines or (*MACHINES, "router-1", "router-2"):
             self.on(machine, "copy-files")
 
-    def apply(self, deployment: str) -> str:
-        return self.compose("run", "--rm", "--no-deps", "-T", "scaler", "apply", deployment, "--yes")
+    def tgs(self, command: str, deployment: str) -> str:
+        return self.compose("run", "--rm", "--no-deps", "-T", "scaler", command, deployment, "--yes")
 
     # --- The users ---
 

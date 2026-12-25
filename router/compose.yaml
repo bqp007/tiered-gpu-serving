@@ -7,7 +7,9 @@ services:
     restart: unless-stopped
     ports:
       - "80:80"
+      - "443:443"
       - "8080:8080"  # API and metrics: allow only the control machine and Prometheus, see README.md
     volumes:
       - ./traefik.yaml:/etc/traefik/traefik.yaml:ro
       - /etc/tiered-gpu-serving/routes:/etc/traefik/routes:ro  # from `tgs files`, and from tgs-machine
+      - /etc/tiered-gpu-serving/certificates:/etc/traefik/certificates:ro  # yours, for HTTPS

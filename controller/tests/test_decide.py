@@ -5,10 +5,10 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from tgs.commands.replay import SimulatedFleet
-from tgs.decisions.copies import Need, need_of
+from tgs.decisions.copies import Need, Past, need_of
 from tgs.decisions.decide import decide, plan_for
 from tgs.fleet import Route, SetRoute, Start, Stop
-from tgs.settings import Capacity, Scaler
+from tgs.settings import Scaler
 
 H100, A100 = "H100-80GB", "A100-80GB"
 
@@ -38,7 +38,7 @@ class FaultyFleet(SimulatedFleet):
         self.copies = {key: value for key, value in self.copies.items() if key[0] != machine}
 
     def needs(self, floors, loads):
-        needs = {name: need_of(self.company, self.deployments[name], floor) for name, floor in floors.items()}
+        needs = {name: need_of(self.company, self.deployments[name], Past(floor)) for name, floor in floors.items()}
         return {name: replace(need, floor=floors[name], **loads.get(name, {})) for name, need in needs.items()}
 
     def step(self, floors, loads):
@@ -61,7 +61,7 @@ class FaultyFleet(SimulatedFleet):
 @pytest.fixture
 def listed(company, deployments):
     """Two H100 machines of 4 GPUs. `large` accepts no outage; `batch` and `chat` do."""
-    facts = {"capacity": Capacity(6, 24), "copy_start_s": 180, "forecast_peak_rps": 40}  # so the ceiling is 7
+    facts = {"copy_start_s": 180, "peak_to_average": 7}  # so the ceiling is 7
     large = replace(deployments["chat-large"], name="large", **facts)
     chat = replace(large, name="chat", outage_accepted=True, priority=2)
     records = {d.name: d for d in (large, chat, replace(chat, name="batch", priority=3))}
@@ -94,7 +94,6 @@ def test_a_copy_is_added_at_70_percent_and_gets_requests_only_once_it_is_ready(l
         assert len(fleet.routes["large"].urls) == 2
     fleet.step({"large": 2}, {"large": load(1.41)})
     assert len(fleet.routes["large"].urls) == 3
-    assert fleet.routes["large"].limit == 3 * 24  # copies x concurrent requests of one copy
 
 
 def test_load_that_wobbles_around_the_limit_starts_one_copy_and_keeps_it(listed):
@@ -107,7 +106,7 @@ def test_load_that_wobbles_around_the_limit_starts_one_copy_and_keeps_it(listed)
     assert starts == 1 and fleet.serving("large") == 3
 
 
-LOW = load(0.8, 0.89)  # for two copies, and under 30% of three
+LOW = load(0.8, 1.19)  # two copies would carry it at 60%
 
 
 @pytest.fixture
@@ -189,7 +188,7 @@ def test_the_scope_says_whose_floors_have_headroom(listed, scope, free):
 def test_headroom_for_a_copy_with_two_gpus_is_on_one_machine(listed):
     fleet = listed("large", "chat")
     fleet.deployments["large"] = replace(fleet.deployments["large"], gpus_per_copy=2)
-    fleet.deployments["chat"] = replace(fleet.deployments["chat"], forecast_peak_rps=100)
+    fleet.deployments["chat"] = replace(fleet.deployments["chat"], peak_to_average=15)
     machine = replace(fleet.company.machines["gpu-a"], gpus=5, dedicated_gpus=tuple(range(5)))
     machines = {name: replace(machine, address=name) for name in ("gpu-a", "gpu-b", "gpu-c")}
     fleet.company = replace(fleet.company, machines=machines)
@@ -262,7 +261,7 @@ def test_free_gpus_go_by_priority(listed):
 def test_copies_started_by_hand_keep_serving_until_enough_of_the_scalers_own_copies_do(listed):
     fleet = listed("large", actions_per_minute=1)
     by_hand = "http://gpu-a.internal:8000"
-    fleet.routes["large"] = Route(frozenset({by_hand}), None)
+    fleet.routes["large"] = Route(frozenset({by_hand}))
     seen = set()
     for _ in range(12):
         fleet.step({"large": 2}, {"large": QUIET})
@@ -386,7 +385,7 @@ def test_a_machine_that_missed_a_check_keeps_its_copies_and_a_failed_one_loses_t
 
     failed = replace(unsure, unsure=frozenset(), failed=frozenset({"gpu-b"}))
     [change, start] = fleet.plan(*arguments, failed).actions
-    assert change.urls == (here[0].url,) and change.limit == 24 and start.machine == "gpu-a"
+    assert change.urls == (here[0].url,) and start.machine == "gpu-a"
     # Only the scaler lost the machine: the copy there still serves its users, so it stays in the route.
     still_reached = replace(failed, reached=fleet.routes["large"].urls)
     plan = fleet.plan(*arguments, still_reached)
@@ -396,7 +395,7 @@ def test_a_machine_that_missed_a_check_keeps_its_copies_and_a_failed_one_loses_t
 
 def test_a_hand_started_copy_on_a_machine_that_tgs_does_not_use_leaves_the_route_too(listed):
     fleet = listed("large")
-    fleet.routes["large"] = Route(frozenset({"http://gpu-c.internal:8000"}), None)  # gpu-c has no H100
+    fleet.routes["large"] = Route(frozenset({"http://gpu-c.internal:8000"}))  # gpu-c has no H100
     settle(fleet, {"large": 2}, {"large": QUIET})
     assert fleet.routes["large"].urls == {copy.url for copy, _ in fleet.copies.values()}
 
@@ -462,7 +461,7 @@ def test_under_any_traffic_failures_and_versions_the_limits_hold_and_it_comes_to
     listed, timeline, actions_per_minute
 ):
     fleet = listed("large", "chat", "batch", actions_per_minute=actions_per_minute)
-    fleet.deployments = {n: replace(d, forecast_peak_rps=12) for n, d in fleet.deployments.items()}  # ceiling 2
+    fleet.deployments = {n: replace(d, peak_to_average=2) for n, d in fleet.deployments.items()}  # ceiling 2
     floors = {"large": 2, "chat": 1, "batch": 1}
     demand = dict.fromkeys(floors, 0.5)
     windows = {name: [] for name in floors}
@@ -548,9 +547,9 @@ def test_a_deployment_changes_its_tier_without_a_gap(company, deployments, befor
 
 @pytest.mark.parametrize(
     "before, copies_left",
-    [("dedicated", 1), ("slices", 0)],  # one whole GPU counts as lent. Slices were never lent, so they go
+    [("dedicated", 2), ("slices", 0)],  # it may have whole GPUs of its own while it is busy, but no slices
 )
-def test_only_the_scaler_takes_back_the_last_gpu_of_a_deployment_that_sleeps_with_copies_auto(
+def test_only_the_scaler_takes_back_the_gpus_of_a_deployment_that_sleeps_with_copies_auto(
     company, deployments, before, copies_left
 ):
     machine = replace(company.machines["gpu-d"], warm_slices={6: ("2g.20gb",)})
@@ -570,14 +569,15 @@ def test_only_the_scaler_takes_back_the_last_gpu_of_a_deployment_that_sleeps_wit
 
     assert settle(before) == ([], 2, {})
     waiting = {"chat-small": "no sleeping copy of chat-small can answer yet"} if copies_left == 0 else {}
-    assert settle("asleep", sleeping=frozenset()) == ([], 1, waiting)  # and no whole GPU for the time until then
+    # The last copy stays until then, but gets no whole GPU for that time:
+    assert settle("asleep", sleeping=frozenset()) == ([], max(copies_left, 1), waiting)
     assert settle("asleep") == ([], copies_left, {})
     assert fleet.held("chat-small") == copies_left
 
 
-def test_a_sleeping_deployment_borrows_only_a_gpu_that_nobody_else_needs(listed, deployments):
-    fleet = listed("large", "chat")
-    fleet.deployments["asleep"] = replace(deployments["chat-small"], name="asleep", gpu_type=H100, priority=1)
+def test_a_deployment_that_may_share_gets_its_gpus_by_priority_after_all_floors(listed, deployments):
+    fleet = listed("large", "chat")  # `chat` has priority 2
+    fleet.deployments["asleep"] = replace(deployments["chat-small"], name="asleep", gpu_type=H100, priority=3)
 
     def serving(chat, asleep):
         for _ in range(80):
@@ -585,7 +585,7 @@ def test_a_sleeping_deployment_borrows_only_a_gpu_that_nobody_else_needs(listed,
             SimulatedFleet.step(fleet, needs | {"asleep": asleep})
         return fleet.serving("chat"), fleet.serving("asleep")
 
-    busy, quiet = Need(1, 1), Need(0, 0)
+    busy, quiet = Need(0, 1, at_least=1), Need(0, 0)
     assert serving(chat=20.0, asleep=busy) == (4, 0)
     headroom = {"gpu-a": 1, "gpu-b": 1}  # of `large`
     assert fleet.free() == headroom
@@ -593,3 +593,5 @@ def test_a_sleeping_deployment_borrows_only_a_gpu_that_nobody_else_needs(listed,
     assert serving(chat=20.0, asleep=busy) == (4, 1) and fleet.free() == headroom
     assert serving(chat=0.2, asleep=busy) == (1, 1)
     assert serving(chat=0.2, asleep=quiet) == (1, 0)
+    fleet.deployments["asleep"] = replace(fleet.deployments["asleep"], priority=1)
+    assert serving(chat=20.0, asleep=busy) == (3, 1) and fleet.free() == headroom

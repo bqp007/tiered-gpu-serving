@@ -7,14 +7,14 @@ import math
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from http.client import HTTPException
 from pathlib import Path
 
 from ..decisions.traffic import Traffic
-from ..settings import Company, Prometheus
+from ..settings import Company, Deployment, Prometheus
 
 MINUTE = timedelta(minutes=1)
 TIMEOUT_S = 30
@@ -77,9 +77,17 @@ def _labels(result: dict, labels: tuple[str, ...], expr: str) -> tuple[str, ...]
 
 def traffic(company: Company, names: Iterable[str], start: datetime, end: datetime) -> dict[str, Traffic]:
     """Per deployment, one value per minute; nan throughout for one that Prometheus does not know."""
-    source = company.prometheus
-    client = Client(source)
-    rps = client.per_minute(source.queries.requests_per_second, source.deployment_label, start, end)
-    busy = client.per_minute(source.queries.requests_in_progress, source.deployment_label, start, end)
+    source, client = company.prometheus, Client(company.prometheus)
+    queries = (source.queries.requests_per_second, source.queries.requests_in_progress, source.queries.wait_in_copy_s)
+    series = [client.per_minute(query, source.deployment_label, start, end) for query in queries]
     unknown = [math.nan] * (int((end - start) / MINUTE) + 1)
-    return {name: Traffic(rps.get(name, unknown), busy.get(name, unknown)) for name in names}
+    return {name: Traffic(*(values.get(name, unknown) for values in series)) for name in names}
+
+
+def average_copies(company: Company, deployments: Mapping[str, Deployment]) -> dict[str, float]:
+    """With devices of their own, in the time that the report and the replay look at. Without those that Prometheus does
+    not know."""
+    source, days = company.prometheus, company.placement.history_days
+    query = f"avg_over_time(({source.queries.copies})[{days}d:5m])"
+    running = {name: count for (name,), count in Client(source).now(query, source.deployment_label).items()}
+    return {n: max(0.0, running[n] - len(d.sleep_groups)) for n, d in deployments.items() if n in running}

@@ -575,7 +575,7 @@
       "type": "prometheus",
       "uid": "${source}"
      },
-     "expr": "label_replace(histogram_quantile(0.95, sum by (le, router) (rate(traefik_router_request_duration_seconds_bucket{router=~\"($deployment)-(copies|sleeping)@file\"}[5m]))), \"deployment\", \"$1\", \"router\", \"(.*)-(copies|sleeping)@file\")",
+     "expr": "histogram_quantile(0.95, sum by (le, deployment) (label_replace(rate(traefik_router_request_duration_seconds_bucket{router=~\"(websecure-)?($deployment)-(copies|sleeping)@file\"}[5m]), \"deployment\", \"$2\", \"router\", \"(websecure-)?(.*)-(copies|sleeping)@file\")))",
      "legendFormat": "{{deployment}}"
     }
    ]
@@ -624,7 +624,7 @@
       "type": "prometheus",
       "uid": "${source}"
      },
-     "expr": "label_replace(sum by (router, code) (rate(traefik_router_requests_total{router=~\"($deployment)-(copies|sleeping)@file\",code=~\"429|5..\"}[1m])), \"deployment\", \"$1\", \"router\", \"(.*)-(copies|sleeping)@file\")",
+     "expr": "sum by (deployment, code) (label_replace(rate(traefik_router_requests_total{router=~\"(websecure-)?($deployment)-(copies|sleeping)@file\",code=~\"429|5..\"}[1m]), \"deployment\", \"$2\", \"router\", \"(websecure-)?(.*)-(copies|sleeping)@file\"))",
      "legendFormat": "{{deployment}} {{code}}"
     }
    ]
