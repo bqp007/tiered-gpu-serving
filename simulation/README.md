@@ -41,7 +41,7 @@ running simulation keeps the programs that it started with.
 ```sh
 pip install pytest
 pytest -s -p no:cacheprovider --rootdir simulation simulation/test_sleep_group.py    # 7 minutes
-pytest -s -p no:cacheprovider --rootdir simulation simulation/test_tiers.py          # 7 minutes
+pytest -s -p no:cacheprovider --rootdir simulation simulation/test_tiers.py          # 9 minutes
 pytest -s -p no:cacheprovider --rootdir simulation simulation/test_scaler.py         # 90 minutes
 ```
 

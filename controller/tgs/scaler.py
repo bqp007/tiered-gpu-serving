@@ -33,8 +33,8 @@ ReadTraffic = Callable[[Company, Iterable[str], datetime, datetime], dict[str, T
 
 
 class Scaler:
-    def __init__(self, config: Path, observer: Observer, read_traffic: ReadTraffic = prometheus.traffic):
-        self._config, self._observer, self._read_traffic = config, observer, read_traffic
+    def __init__(self, settings: Path, observer: Observer, read_traffic: ReadTraffic = prometheus.traffic):
+        self._settings, self._observer, self._read_traffic = settings, observer, read_traffic
         self._floors: dict[str, int] = {}
         self._floors_at = datetime.min.replace(tzinfo=UTC)
         self._floors_for: dict[str, ScaledDeployment] = {}  # the records they were measured for
@@ -44,8 +44,8 @@ class Scaler:
     def round(self, now: datetime) -> dict | None:
         """One minute. Returns what to log; None when nothing changed."""
         try:
-            company = load_company(self._config / "company.yaml")
-            records = load_deployments(self._config / "deployments.yaml", company)
+            company = load_company(self._settings / "company.yaml")
+            records = load_deployments(self._settings / "deployments.yaml", company)
             if company.scaler.mode == "pause":
                 return self._new({"mode": "pause"})
             if not managed(records):
@@ -113,8 +113,8 @@ def _describe(action: Action) -> dict:
     return {"do": type(action).__name__.lower(), **dataclasses.asdict(action)}
 
 
-def main(config: Path) -> int:
-    scaler = Scaler(config, Observer())
+def main(settings: Path) -> int:
+    scaler = Scaler(settings, Observer())
     while True:
         started = time.monotonic()
         now = datetime.now(UTC)

@@ -198,13 +198,13 @@ def test_the_connection_check_works_through_a_login_and_names_what_is_wrong(simu
     account = grafana("", {"name": name, "role": "Viewer"})
     token = grafana(f"/{account['id']}/tokens", {"name": name})["key"]
     script = f"""
-cp -r /state/settings /tmp/config && cd /tmp && umask 077 && echo {token} > token
+cp -r /state/settings /tmp/settings && cd /tmp && umask 077 && echo {token} > token
 proxy=http://grafana:3000/api/datasources/proxy/uid/prometheus
 sed -i "s#url: http://prometheus:9090#url: $proxy\\n  token_file: /tmp/token#" settings/company.yaml
-tgs --settings config check --connections
+tgs check --connections
 echo '---'
 echo wrong > token; sed -i 's/router-2:8080/router-2:81/' settings/company.yaml
-tgs --settings config check --connections
+tgs check --connections
 """
     # /tmp: the container's own disk is read-only.
     run = ("run", "--rm", "--no-deps", "-T", "-v", f"{STATE}:/state", "-v", "/tmp", "--entrypoint", "sh", "scaler")
