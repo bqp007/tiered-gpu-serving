@@ -21,6 +21,14 @@ DEPLOYMENTS = (EXAMPLES / "deployments.example.yaml").read_text()
             {"machines": {"m": {"address": "m", "gpu_type": "A100-80GB", "gpus": 1, "warm_slices": {0: ["7g.80gb"]}}}},
             "'7g.80gb'. not in the slices of A100-80GB",
         ),
+        (
+            {"machines": {n: {"address": "gpu-a", "gpu_type": "A100-80GB", "gpus": 1} for n in ("gpu-a", "gpu-b")}},
+            "'gpu-a'. is the address of two",
+        ),
+        (
+            {"router": {"domain": "x", "instances": [{"address": "r", "api_url": "u"}] * 2}},
+            "'r'. is the address of two",
+        ),
         ({"router": {"domain": "x"}}, "missing fields"),
         ({"scaler": {"load_after_removal": 0.7}}, "must be under add_at_load"),  # it would add the copy again at once
         ({"sleep_groups": {"small": {"machine": "gpu-z", "gpu": 0, "ram_gb": 9}}}, "unknown machine"),
@@ -58,6 +66,8 @@ def test_a_wrong_company_setting_is_refused_by_name(tmp_path, change, message):
         ("chat-large", {"average_rps": None}, "missing fields .'average_rps'"),
         ("chat-large", {"gpus_per_copy": 8}, "8 x H100-80GB"),
         ("chat-large", {"copies": 1}, "2 when no outage is accepted"),
+        ("chat-large", {"weights_gb": 165}, "do not fit the 80 GB"),
+        ("chat-large", {"serving_flags": ["--max-model-len 1024"]}, "as two entries"),
         ("chat-small", {"tier": "warm_slice", "slice": "7g.80gb"}, "A100-80GB 7g.80gb"),
         ("chat-small", {"compose_file": "/srv/own.yaml"}, "can only be dedicated"),
         ("chat-large", {"serving_flags": ["--disable-log-stats"]}, "metrics show that it works"),
@@ -65,6 +75,7 @@ def test_a_wrong_company_setting_is_refused_by_name(tmp_path, change, message):
         # A sleep group:
         ("chat-small", {"sleep_groups": ["small-3"]}, "unknown sleep_groups"),
         ("chat-small", {"sleep_groups": ["small-1", "small-1"]}, "on two machines"),
+        ("chat-small", {"copies": None, "sleep_groups": ["small-2"], "outage_accepted": False}, "needs a second copy"),
         ("chat-small", {"may_share": None}, "needs `may_share: true` from its team"),  # nobody shares without a word
         ("chat-small", {"awake_memory_gb": None}, "needs weights_gb and awake_memory_gb"),
         ("chat-small", {"awake_memory_gb": 8}, "exceed its weights"),
@@ -81,6 +92,13 @@ def test_a_wrong_record_is_refused_by_name(tmp_path, company, name, change, mess
     path.write_text(yaml.safe_dump(data))
     with pytest.raises(SettingsError, match=message):
         load_deployments(path, company)
+
+
+def test_a_key_that_is_there_twice_is_refused(tmp_path):
+    path = tmp_path / "company.yaml"
+    path.write_text("machines:\n  gpu-a: {address: a}\n  gpu-a: {address: b}\n")  # a copied line, not changed
+    with pytest.raises(SettingsError, match="line 3: gpu-a is there twice"):
+        load_company(path)
 
 
 def test_the_members_of_a_sleep_group_fit_the_ram_set_aside(company):

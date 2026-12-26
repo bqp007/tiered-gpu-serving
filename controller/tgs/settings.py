@@ -68,22 +68,27 @@ class SleepGroup:
 
 @dataclass(frozen=True)
 class Queries:
-    """PromQL. The first four return one series per deployment, the last two one per GPU."""
+    """PromQL, for the names that vLLM and NVIDIA's DCGM exporter use. The first four return one series per deployment,
+    the last two one per GPU."""
 
-    requests_per_second: str
-    requests_in_progress: str
-    wait_in_copy_s: str  # of a request inside a copy, before it runs
-    copies: str  # that run, the sleeping ones too
-    gpu_utilization: str  # 0 to 1
-    gpu_memory_used_gb: str
+    requests_per_second: str = "sum by (model_name) (rate(vllm:request_success_total[1m]))"
+    requests_in_progress: str = "sum by (model_name) (vllm:num_requests_running + vllm:num_requests_waiting)"
+    # Of a request inside a copy, before it runs: those that wait, divided by those that end per second.
+    wait_in_copy_s: str = (
+        "sum by (model_name) (avg_over_time(vllm:num_requests_waiting[1m]))"
+        " / sum by (model_name) (rate(vllm:request_success_total[1m]))"
+    )
+    copies: str = "count by (model_name) (vllm:num_requests_running)"  # that run, the sleeping ones too
+    gpu_utilization: str = "avg by (Hostname, gpu) (DCGM_FI_DEV_GPU_UTIL) / 100"  # 0 to 1
+    gpu_memory_used_gb: str = "avg by (Hostname, gpu) (DCGM_FI_DEV_FB_USED) / 1024"
 
 
 @dataclass(frozen=True)
 class Prometheus:
     url: str  # also a gateway or Grafana's data source proxy
-    queries: Queries
     token_file: str | None = None  # holds the bearer token, where Prometheus asks for one
-    deployment_label: str = "model_name"
+    queries: Queries = Queries()
+    deployment_label: str = "model_name"  # these three are the labels that the queries return
     machine_label: str = "Hostname"
     gpu_label: str = "gpu"
 
@@ -141,6 +146,19 @@ class Company:
     max_restart_limit_s: float = 300  # that a record may ask for
     placement: Placement = field(default_factory=Placement)
     scaler: Scaler = field(default_factory=Scaler)
+
+    @property
+    def memory_gb(self) -> dict[str, float]:
+        """Of each kind of device, as in Machine.devices."""
+        return {
+            device_kind(name, profile): memory_gb
+            for name, gpu in self.gpu_types.items()
+            for profile, memory_gb in [(None, gpu.memory_gb), *((s.profile, s.memory_gb) for s in gpu.slices)]
+        }
+
+    def places(self, d: Deployment) -> int:
+        """How many copies of it the devices hold that `tgs` may use, if nothing else ran."""
+        return sum(list(m.devices.values()).count(d.device_kind) // d.gpus_per_copy for m in self.machines.values())
 
     def port(self, device: str) -> int:
         gpu, _, piece = device.partition(":")
@@ -247,6 +265,8 @@ _NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 
 def load_company(path: Path) -> Company:
     company = _build(Company, _read(path), str(path))
+    _refuse_twice([m.address for m in company.machines.values()], f"{path}: machines")
+    _refuse_twice([r.address for r in company.router.instances] if company.router else [], f"{path}: router.instances")
     owners: dict[tuple[str, int], str] = {}  # of each GPU
     for name, machine in company.machines.items():
         where = f"{path}: machines.{name}"
@@ -269,6 +289,11 @@ def load_company(path: Path) -> Company:
     if not 0 < rule.load_after_removal < rule.add_at_load < 1:  # else the copies left would call for another one
         raise SettingsError(f"{path}: scaler: load_after_removal must be under add_at_load, both between 0 and 1")
     return company
+
+
+def _refuse_twice(addresses: list[str], where: str) -> None:
+    if twice := {a for a in addresses if addresses.count(a) > 1}:
+        raise SettingsError(f"{where}: {sorted(twice)} is the address of two of them")
 
 
 def _claim(owners: dict[tuple[str, int], str], name: str, gpu: int, machine: Machine, where: str) -> None:
@@ -327,12 +352,16 @@ def _check_record(d: Deployment, company: Company, where: str) -> None:
         raise SettingsError(f"{where}: a warm_slice needs `slice`, and a copy has only one")
     if d.tier == "sleep_group" and not d.sleep_groups:
         raise SettingsError(f"{where}: the tier sleep_group needs `sleep_groups`")
+    if d.device_kind not in company.memory_gb:
+        raise SettingsError(f"{where}: {d.device_kind} is not in the slices of its gpu_type")
+    if d.weights_gb and d.weights_gb >= (memory_gb := company.memory_gb[d.device_kind] * d.gpus_per_copy):
+        raise SettingsError(f"{where}: weights_gb, {d.weights_gb:g}, do not fit the {memory_gb:g} GB of one copy")
     if d.compose_file and d.tier not in (None, "dedicated"):
         raise SettingsError(f"{where}: a deployment with its own compose_file can only be dedicated")
     if (d.sleep_groups or isinstance(d, ManagedDeployment)) and company.router is None:
         raise SettingsError(f"{where}: `copies` and `sleep_groups` need the router's settings in company.yaml")
     if isinstance(d, ManagedDeployment):
-        if not any(list(m.devices.values()).count(d.device_kind) >= d.gpus_per_copy for m in company.machines.values()):
+        if not company.places(d):
             raise SettingsError(f"{where}: no machine gives `tgs` {d.gpus_per_copy} x {d.device_kind}")
         if d.copies != "auto" and d.copies < (1 if d.outage_accepted else 2):
             raise SettingsError(f"{where}: `copies` must be at least 1, and 2 when no outage is accepted")
@@ -341,6 +370,8 @@ def _check_record(d: Deployment, company: Company, where: str) -> None:
             raise SettingsError(f"{where}: must not use --disable-log-stats: its metrics show that it works")
         if any(flag.split("=")[0] == "--api-key" for flag in d.serving_flags):
             raise SettingsError(f"{where}: must not use --api-key: its keys are in keys.json, see `tgs files`")
+        if joined := [f for f in d.serving_flags if f.startswith("--") and " " in f.split("=")[0]]:
+            raise SettingsError(f"{where}: serving_flags: write a flag and its value as two entries: {joined}")
     if d.sleep_groups:
         _check_sleeper(d, company, where)
 
@@ -353,6 +384,8 @@ def _check_sleeper(d: Deployment, company: Company, where: str) -> None:
         raise SettingsError(f"{where}: sleep_groups takes a main copy and a second copy, on two machines")
     if not d.may_share or d.engine != "vllm" or d.gpus_per_copy != 1:
         raise SettingsError(f"{where}: a sleep group is for vLLM on one GPU, and needs `may_share: true` from its team")
+    if d.tier == "sleep_group" and d.outage_accepted is False and len(machines) < 2:
+        raise SettingsError(f"{where}: accepts no outage, so sleep_groups needs a second copy")
     if d.weights_gb is None or d.awake_memory_gb is None:
         raise SettingsError(f"{where}: a sleep group needs weights_gb and awake_memory_gb")
 
@@ -377,9 +410,20 @@ def _key(kind: type, key: Any, where: str) -> Any:
     return str(key) if kind is str else _build(kind, key, f"{where}: {key}")
 
 
+class _Loader(yaml.SafeLoader):
+    """YAML itself keeps the last of two equal keys, and says nothing."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict:
+        keys = [key.value for key, _ in node.value]
+        for i, (key, _) in enumerate(node.value):
+            if key.value in keys[:i]:
+                raise yaml.YAMLError(f"line {key.start_mark.line + 1}: {key.value} is there twice")
+        return super().construct_mapping(node, deep)
+
+
 def _read(path: Path) -> dict[str, Any]:
     try:
-        data = yaml.safe_load(path.read_text())
+        data = yaml.load(path.read_text(), _Loader)
     except (OSError, yaml.YAMLError) as error:
         raise SettingsError(f"{path}: {error}") from error
     if not isinstance(data, dict):

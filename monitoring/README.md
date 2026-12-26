@@ -12,10 +12,10 @@ wakes and pauses, and the servers that ended.
 
 | Setting | Rule |
 | --- | --- |
-| Scrape interval | At most a quarter of the window in the queries. For `rate(...[1m])` that is 15 seconds. With a slower scrape, use a longer window in `company.yaml` |
+| Scrape interval | At most a quarter of the window in the queries. For `rate(...[1m])` that is 15 seconds. With a slower scrape, use a longer window in `prometheus.queries` of `company.yaml` |
 | Prometheus behind a login | Set `prometheus.token_file` in `company.yaml`. Its content is sent as a bearer token and read again for each query. Grafana's data source proxy works too: `https://<grafana>/api/datasources/proxy/uid/<uid>` with a service account token |
 | Own certificate authority | Set the environment variable `SSL_CERT_FILE` for `tgs` |
-| Other metric names | Change the six queries in `company.yaml`, and the panels of the dashboard |
+| Other metric names | Set those of `prometheus.queries` that differ in `company.yaml` (Table 9 of the [reference](https://bqp007.github.io/tiered-gpu-serving/#r-company) has all six), and the panels of the dashboard |
 
 Alerts worth having:
 

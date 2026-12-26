@@ -113,7 +113,7 @@ exporter.
 ```sh
 pip install .
 for name in company deployments; do cp settings/$name.example.yaml settings/$name.yaml; done
-tgs check     # "4 machines, 4 deployments, 2 sleep groups: settings are valid"
+tgs check     # refuses mistakes, and shows what the settings mean: look at the units
 tgs files     # writes one folder for each machine to out/machines/
 ```
 
@@ -141,8 +141,8 @@ Git ignores your two files. Then [install](docs/install.md) the programs on the 
 
 | Check | What is real in it | Time |
 | --- | --- | --- |
-| 294 fast tests | The rules, and every file and command that they produce | 30 s |
-| 42 tests with real programs | `tgs-gpu` with Go's race detector, Traefik, processes and ports | 5 minutes |
+| 301 fast tests | The rules, and every file and command that they produce | 30 s |
+| 43 tests with real programs | `tgs-gpu` with Go's race detector, Traefik, processes and ports | 5 minutes |
 | [30 scenarios in the simulation](simulation/README.md#the-scenarios) | Docker, SSH, sudo, two Traefik instances, Prometheus, Grafana, and faults on all of them | 1 h 45 min |
 | [GPU benchmark](benchmarks/README.md) | vLLM 0.35.0 with open models on A10, A100 and H100 | 5 to 50 minutes for each program |
 
