@@ -1,6 +1,6 @@
 # tgs-gpu
 
-`tgs-gpu` stands in front of the vLLM servers of one GPU. It is about 1,000 lines of Go without dependencies, in one
+`tgs-gpu` stands in front of the vLLM servers of one GPU. It is about 1,300 lines of Go without dependencies, in one
 image with vLLM. `tgs files` writes its settings and its compose file.
 
 | The GPU has | What `tgs-gpu` does |
