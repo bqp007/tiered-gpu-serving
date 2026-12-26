@@ -219,6 +219,10 @@ class Deployment:
         """As in Machine.devices."""
         return device_kind(self.gpu_type, self.slice if self.tier == "warm_slice" else None)
 
+    def has_main_copy_in(self, group: str) -> bool:
+        """The router asks its copy in this sleep group before any other."""
+        return self.tier == "sleep_group" and self.sleep_groups[0] == group
+
 
 @dataclass(frozen=True, kw_only=True)
 class ManagedDeployment(Deployment):

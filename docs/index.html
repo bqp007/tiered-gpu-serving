@@ -851,7 +851,7 @@ scaler: {mode: dry_run}</code></pre>
 <div class="scroll"><table class="stack">
 <caption>Table 10. <code>tgs</code>, on the control machine. All commands read the two files in <code>--settings</code> (default <code>settings</code>).</caption>
 <thead><tr><th>Command</th><th>What it does</th></tr></thead><tbody>
-<tr><td><code>tgs check</code></td><td>Reads the settings, stops at the first error, for example a group that does not fit, and shows what they mean</td></tr>
+<tr><td><code>tgs check</code></td><td>Reads the settings, stops at the first error, for example a group that does not fit, and shows what they mean. Notes name what may not be meant, for example main copies that do not fit on their GPU together, so that they take turns</td></tr>
 <tr><td><code>tgs check --connections</code></td><td>Also tries Prometheus, every machine that <code>tgs</code> uses, both routers, and the sleep groups as the routers see them. Compares the files and copies that are there with the records, except the files of the sleep groups</td></tr>
 <tr><td><code>tgs files</code></td><td>Writes to <code>out/machines/</code>, or to another folder with <code>--out</code>: one folder for each machine, and <code>keys.json</code> with the keys of the clients. Keys that exist stay</td></tr>
 <tr><td><code>tgs apply &lt;deployment&gt;</code></td><td>Makes what runs match the record: another tier, other flags, another model. It shows the change and asks first, except with <code>--yes</code></td></tr>
@@ -1030,7 +1030,7 @@ scaler: {mode: dry_run}</code></pre>
 <h2>1. What we tested, and with what</h2>
 <p>A GPU test costs money, and a test without a GPU cannot show how vLLM behaves. We therefore test on three levels:</p>
 <ul>
-<li><strong>Programs:</strong> the real <code>tgs-gpu</code>, <code>tgs-machine</code> and Traefik on one computer, with a small stand-in for vLLM. 43 tests, 4 more inside <code>tgs-gpu</code>, and 307 fast tests of the rules and files.</li>
+<li><strong>Programs:</strong> the real <code>tgs-gpu</code>, <code>tgs-machine</code> and Traefik on one computer, with a small stand-in for vLLM. 43 tests, 4 more inside <code>tgs-gpu</code>, and 309 fast tests of the rules and files.</li>
 <li><strong>Simulation:</strong> the whole system in containers on one computer. Real: Docker compose, SSH, two Traefik instances with one shared address, Prometheus, Grafana, the scaler and two sleep groups. Simulated: vLLM and the GPUs. 30 scenarios.</li>
 <li><strong>Real GPU:</strong> vLLM 0.35.0 with open models on rented NVIDIA A100, H100 and A10 GPUs.</li>
 </ul>
@@ -1071,7 +1071,7 @@ scaler: {mode: dry_run}</code></pre>
 <tr><td>A GPU is broken, or someone else uses it</td><td>–</td><td>Yes</td><td>–</td><td>The scaler leaves it alone</td></tr>
 <tr><td>Wrong settings, dry run, kill switch</td><td>–</td><td>Yes</td><td>–</td><td>No action, and the log says why</td></tr>
 <tr class="group"><td colspan="5">Rules and generated files</td></tr>
-<tr><td>Placement, fit, floor, ceiling, headroom, report, router and compose files</td><td>Yes</td><td>–</td><td>–</td><td>307 fast tests, in seconds</td></tr>
+<tr><td>Placement, fit, floor, ceiling, headroom, report, router and compose files</td><td>Yes</td><td>–</td><td>–</td><td>309 fast tests, in seconds</td></tr>
 </tbody></table></div>
 <p><strong>Not covered:</strong></p>
 <ul>

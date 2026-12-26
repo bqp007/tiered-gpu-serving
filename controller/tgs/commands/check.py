@@ -14,7 +14,7 @@ from ..connections.observer import MachineError, NotSure, Observer, traefik_stat
 from ..connections.routes import can_answer, sleeping_services
 from ..decisions.copies import planned_copies
 from ..decisions.decide import plan_for
-from ..settings import Company, Deployment, ManagedDeployment, Placement, ScaledDeployment, Scaler, managed
+from ..settings import Company, Deployment, ManagedDeployment, Placement, ScaledDeployment, Scaler, managed, room_gb
 from .files import copy_compose_file, machine_settings, version
 
 Found = Iterator[tuple[str, str | None]]  # what was checked, and the problem, if any
@@ -49,6 +49,11 @@ def summary(company: Company, deployments: dict[str, Deployment]) -> Iterator[st
     for d in deployments.values():
         if d.tier == "sleep_group" and len(d.sleep_groups) == 1:
             yield f"note: {d.name} has no second copy: after a failure it answers 503 until it has loaded from disk"
+    for group in company.sleep_groups:
+        needed_gb = sum(d.awake_memory_gb for d in deployments.values() if d.has_main_copy_in(group))
+        if needed_gb > (free_gb := room_gb(company, group, deployments)):
+            need = f"need {needed_gb:g} GB, and its GPU has room for {free_gb:g}"
+            yield f"note: the main copies in {group} {need}: they take turns"
 
 
 def _own_copies(d: Deployment) -> str:

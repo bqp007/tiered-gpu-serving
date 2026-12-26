@@ -141,7 +141,7 @@ Git ignores your two files. Then [install](docs/install.md) the programs on the 
 
 | Check | What is real in it | Time |
 | --- | --- | --- |
-| 307 fast tests | The rules, and every file and command that they produce | 30 s |
+| 309 fast tests | The rules, and every file and command that they produce | 30 s |
 | 47 tests with real programs | `tgs-gpu` with Go's race detector, Traefik, processes and ports | 5 minutes |
 | [30 scenarios in the simulation](simulation/README.md#the-scenarios) | Docker, SSH, sudo, two Traefik instances, Prometheus, Grafana, and faults on all of them | 1 hour |
 | [GPU benchmark](benchmarks/README.md) | vLLM 0.35.0 with open models on A10, A100 and H100 | 5 to 50 minutes for each program |
