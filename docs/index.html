@@ -711,7 +711,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <thead><tr><th>Call</th><th>Answer</th></tr></thead><tbody>
 <tr><td>Any path under <code>/v1/</code>, with <code>Authorization: Bearer &lt;key&gt;</code></td><td>The answer of the deployment that the key belongs to. 401 for an unknown key</td></tr>
 <tr><td>A path under <code>/v1/</code> with <code>X-Tgs-If-Free: yes</code></td><td>503 at once, also if a busy member would have to pause or another member already waits for room. The router sets this header for its first try, when there is a second copy</td></tr>
-<tr><td><code>GET /health/&lt;deployment&gt;</code>, <code>GET /health</code></td><td>200: this copy (or all of them) takes requests. 503: it loads from disk, the load of another member needs its room, or its server makes no progress</td></tr>
+<tr><td><code>GET /health/&lt;deployment&gt;</code>, <code>GET /health</code></td><td>200: this copy (or all of them) takes requests. 503: it loads from disk, the load of another member needs its room, or its server makes no progress. With <code>X-Tgs-If-Free: yes</code>, also when the copy is full</td></tr>
 <tr><td><code>GET /metrics</code></td><td>Its own metrics and those of all its vLLM servers, on one page</td></tr>
 </tbody></table></div>
 <div class="scroll"><table class="stack">
@@ -722,10 +722,10 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <tr><td>500 or 502</td><td>The server failed, or made no progress for 4&nbsp;s, before the first part of its answer</td><td>Asks the other copy</td></tr>
 <tr><td>No connection within 1&nbsp;s</td><td>The machine is lost</td><td>Asks the other copy</td></tr>
 <tr><td>429 at the wait limit</td><td>In a sleep group: no room on the GPU in time</td><td>Passes it on</td></tr>
-<tr><td>429 at once</td><td>In a copy with a GPU of its own: it is full, as in Table 6</td><td>Asks a sleeping copy, if there is one. Else tries the deployment's copies again, then passes the 429 on</td></tr>
+<tr><td>429 at once</td><td>In a copy with a GPU of its own: it is full, as in Table 6</td><td>Asks another copy that has room. When none has, a sleeping copy, if there is one. Else passes the 429 on</td></tr>
 </tbody></table></div>
 <p>In sleep groups, the router asks the main copy, then the second copy, which may pause a busy member. If that one fails too, it asks the main copy once more, now without the header. The router asks another copy only before the answer has begun.</p>
-<p>Copies with a GPU or a slice of their own: when one fails or is full, the router asks a sleeping copy of the deployment at once. Without one, it tries these copies again after 1&nbsp;s, up to three attempts.</p>
+<p>Copies with a GPU or a slice of their own: the router asks one with room, by a health check every second. When this copy fails, or none has room, it asks a sleeping copy of the deployment at once. Without one, it tries these copies again after 1&nbsp;s, up to three attempts.</p>
 <p>For sleep groups without the scaler, another router can take Traefik's place. It needs host routing, health checks, the header <code>X-Tgs-If-Free</code>, and a next server to ask in the cases of Table 5. <code>tgs</code> writes files for Traefik only.</p>
 <div class="scroll"><table class="stack">
 <caption>Table 6. Time limits of <code>tgs-gpu</code>.</caption>

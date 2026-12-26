@@ -165,8 +165,9 @@ def _route(config: dict[str, Any], args: list[str], folder: Path) -> dict[str, A
         match = re.fullmatch(r"http://([A-Za-z0-9.-]+):[0-9]{1,5}", url)
         if match is None or match[1] not in backends:
             raise Refused(f"{url!r} is not on an allowed machine; machine.json has {sorted(backends)}")
-    service = routes[deployment]["http"]["services"][f"{deployment}-copies"]
-    service["loadBalancer"]["servers"] = [{"url": url} for url in urls]
+    for service in routes[deployment]["http"]["services"].values():
+        if "loadBalancer" in service:
+            service["loadBalancer"]["servers"] = [{"url": url} for url in urls]
     # In one step, so that Traefik never reads half a file. JSON is valid YAML.
     descriptor, temporary = tempfile.mkstemp(dir=folder / "routes")
     with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
