@@ -113,8 +113,9 @@ func read(membersFile, keysFile string) (string, Settings, error) {
 // handler passes on /v1/ only: vLLM's sleep calls stay inside.
 func handler(group *Group) http.Handler {
 	mux := http.NewServeMux()
+	ifFree := func(r *http.Request) bool { return r.Header.Get("X-Tgs-If-Free") != "" }
 	health := func(w http.ResponseWriter, r *http.Request) {
-		if !group.Ready(r.PathValue("member")) {
+		if !group.Ready(r.PathValue("member"), ifFree(r)) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 	}
@@ -127,7 +128,7 @@ func handler(group *Group) http.Handler {
 			http.Error(w, "this key opens no model here: send Authorization: Bearer <key>", http.StatusUnauthorized)
 			return
 		}
-		turn, err := group.Enter(r.Context(), member, r.Header.Get("X-Tgs-If-Free") != "")
+		turn, err := group.Enter(r.Context(), member, ifFree(r))
 		if err != nil {
 			status := http.StatusServiceUnavailable
 			if errors.Is(err, errNoRoom) {

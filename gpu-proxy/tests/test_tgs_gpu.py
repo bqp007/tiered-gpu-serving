@@ -77,11 +77,13 @@ class Group:
         self.write(MEMBERS)  # 80 - 3 x 14 = 38 GB
         time.sleep(2.5)
 
-    def ready(self, member: str) -> bool:
+    def ready(self, member: str, if_free=False) -> bool:
         """Without a member: the whole program."""
-        url = f"http://127.0.0.1:{self.port}/health/{member}".rstrip("/")
+        request = urllib.request.Request(f"http://127.0.0.1:{self.port}/health/{member}".rstrip("/"))
+        if if_free:
+            request.add_header("X-Tgs-If-Free", "yes")
         try:
-            return urllib.request.urlopen(url, timeout=2).status == 200
+            return urllib.request.urlopen(request, timeout=2).status == 200
         except OSError:
             return False
 
@@ -404,11 +406,12 @@ def test_a_copy_with_the_gpu_to_itself_never_sleeps(own):
 def test_a_full_copy_refuses_requests_at_once_only_when_its_queue_lasts(own, background):
     group = own(accepted_wait_s=2)
     burst = [background(group.ask, "own", 0.5) for _ in range(8)]  # the last one waits for 1.5 s
-    assert {request.result() for request in burst} == {200}
+    assert {request.result() for request in burst} == {200} and group.ready("", if_free=True)
     held = [background(group.timed, "own", hold_s=0.5) for _ in range(40)]  # 10 s of work
     time.sleep(4)
     status, took = group.timed("own")
     assert status == 429 and took < 0.2
+    assert group.ready("") and not group.ready("", if_free=True)  # the router asks another copy first
     assert {request.result()[0] for request in held} == {200}  # what came before keeps its place
     group.wait(lambda: group.ask("own") == 200, 5)
 

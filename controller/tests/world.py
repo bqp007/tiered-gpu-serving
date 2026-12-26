@@ -133,6 +133,8 @@ class World:
         files = [yaml.safe_load(text) for name, text in self.files[address].items() if name.startswith("routes/")]
         for name, urls in self.routes[address].items():
             file = json.loads(json.dumps(self.settings[address]["routes"][name]))
-            file["http"]["services"][f"{name}-copies"]["loadBalancer"]["servers"] = [{"url": url} for url in urls]
+            for service in file["http"]["services"].values():
+                if "loadBalancer" in service:
+                    service["loadBalancer"]["servers"] = [{"url": url} for url in urls]
             files.append(file)
         return files

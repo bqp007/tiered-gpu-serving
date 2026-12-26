@@ -32,8 +32,8 @@ Traefik asks each copy every second whether it can answer. When an answer fails 
 | Copies of its own | These copies again, after 1 s, up to three attempts. By then, a copy that is down gets no requests |
 | Both | A sleeping copy |
 
-A copy of its own that is full answers 429, and the request goes the same way. The client gets this 429 when no other
-copy could take the request.
+Copies of its own that are full say so in their health check, so requests go to those with room. When all are full, the
+request goes to a sleeping copy. Without one, the client gets 429.
 
 For this, Traefik keeps the body of a request in memory until the answer begins, so it refuses a body above
 `router.max_body_mb` (32) with 413. An answer that has begun ends when its copy fails.

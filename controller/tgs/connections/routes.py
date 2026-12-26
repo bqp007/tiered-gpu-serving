@@ -13,6 +13,7 @@ from ..settings import Company, Deployment, ManagedDeployment
 
 FAILED = ["500", "502-504"]  # another copy may answer
 FULL = "429"  # the same, but from a sleep group: there, the request has waited long enough already
+IF_FREE = {"X-Tgs-If-Free": "yes"}  # to tgs-gpu: say no in place of a wait
 
 
 def wanted(company: Company, d: Deployment, urls: Iterable[str]) -> Route:
@@ -36,7 +37,7 @@ def to_sleeping_copies(company: Company, d: Deployment) -> dict:
         services[service] = _balancer([company.url(group.machine, str(group.gpu))], f"/health/{name}")
     middlewares = {f"{name}-size": _size(company)}
     if len(d.sleep_groups) == 2:
-        middlewares[f"{name}-if-free"] = {"headers": {"customRequestHeaders": {"X-Tgs-If-Free": "yes"}}}
+        middlewares[f"{name}-if-free"] = {"headers": {"customRequestHeaders": IF_FREE}}
         services[f"{name}-1-if-free"] = services[f"{name}-1"] | {"middlewares": [f"{name}-if-free"]}
         services[f"{name}-2-then-1"] = _failover(f"{name}-2", f"{name}-1", FAILED)
         services[f"{name}-sleeping"] = _failover(f"{name}-1-if-free", f"{name}-2-then-1", FAILED)
@@ -47,23 +48,32 @@ def to_sleeping_copies(company: Company, d: Deployment) -> dict:
 def to_own_copies(company: Company, d: ManagedDeployment) -> dict:
     """The route to the copies with devices of their own. tgs-machine fills in their URLs.
 
-    A request that one of them cannot take, because it failed or is full, goes to a sleeping copy. Without a sleeping
-    copy, it goes to another one of them after a second.
+    <name>-with-room     the copies that are not full, as their health check says
+    <name>-copies        all of them
+    <name>-own           asks <name>-with-room. When none has room, <name>-copies, which answer 429
+    <name>-first         asks <name>-own, then the sleeping copies. Without any, <name>-own again after a second
     """
     name = d.name
-    copies = _balancer([], "/health")
-    copies["loadBalancer"]["strategy"] = "p2c"
+    copies, with_room = _balancer([], "/health"), _balancer([], "/health")
+    for service in (copies, with_room):
+        service["loadBalancer"]["strategy"] = "p2c"  # the copy with fewer requests, of two
+    with_room["loadBalancer"]["healthCheck"]["headers"] = IF_FREE
     # Before the route to the sleeping copies, which has the same rule.
-    router = {"rule": _rule(company, d), "priority": 1000, "service": f"{name}-copies"}
-    middlewares, services = {f"{name}-size": _size(company)}, {f"{name}-copies": copies}
+    router = {"rule": _rule(company, d), "priority": 1000, "service": f"{name}-own"}
+    middlewares = {f"{name}-size": _size(company)}
+    services = {
+        f"{name}-with-room": with_room,
+        f"{name}-copies": copies,
+        f"{name}-own": _failover(f"{name}-with-room", f"{name}-copies", [FULL, "503"]),  # 503: none has room
+    }
     if d.sleep_groups:
-        services[f"{name}-first"] = _failover(f"{name}-copies", f"{name}-sleeping", [FULL, *FAILED])
+        services[f"{name}-first"] = _failover(f"{name}-own", f"{name}-sleeping", [FULL, *FAILED])
         router |= {"service": f"{name}-first", "middlewares": [f"{name}-size"]}
     else:
         middlewares[f"{name}-again"] = {
             "retry": {
                 "attempts": 3,
-                "initialInterval": "1s",  # by then, the health check has found the failed copy
+                "initialInterval": "1s",  # by then, the health check has found the copy that failed or is full
                 "status": [FULL, *FAILED],
                 "retryNonIdempotentMethod": True,
                 "maxRequestBodyBytes": -1,  # see _size

@@ -136,8 +136,9 @@ def test_a_route_replaces_the_old_file_in_one_step(router, tmp_path):
         assert router("route chat-large http://gpu-a:9000 http://gpu-b:9010").returncode == 0
         assert reader.read() == "old"
     http = json.loads(file.read_text())["http"]
-    servers = http["services"]["chat-large-copies"]["loadBalancer"]["servers"]
-    assert servers == [{"url": "http://gpu-a:9000"}, {"url": "http://gpu-b:9010"}]
+    for service in ("chat-large-with-room", "chat-large-copies"):
+        servers = http["services"][service]["loadBalancer"]["servers"]
+        assert servers == [{"url": "http://gpu-a:9000"}, {"url": "http://gpu-b:9010"}]
     assert [path.name for path in file.parent.iterdir()] == [file.name]
 
 

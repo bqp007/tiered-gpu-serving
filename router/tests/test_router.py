@@ -45,7 +45,8 @@ class Backend(http.server.BaseHTTPRequestHandler):
     """Answers like tgs-gpu. `busy`: a request here would make a busy model pause."""
 
     def do_GET(self):
-        self.send_response(self.server.health)
+        full = self.server.status == 429 and self.headers["X-Tgs-If-Free"]
+        self.send_response(503 if full else self.server.health)
         self.end_headers()
 
     def do_POST(self):

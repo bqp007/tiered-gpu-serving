@@ -74,6 +74,12 @@ type turn struct {
 func (m *Member) busy() bool   { return m.server != nil && m.server.requests > 0 }
 func (m *Member) paused() bool { return (m.state == asleep || m.state == sleeping) && m.busy() }
 
+// full says whether a new request would wait too long inside vLLM. In a sleep group, requests also wait during a pause,
+// so there it is never true.
+func (m *Member) full() bool {
+	return m.Alone && m.server != nil && m.server.wait > seconds(m.WaitS)
+}
+
 // stayLeft is how long a busy member stays awake at least: as long as its sleep and its wake take, counted from the
 // moment its requests go on. So every answer advances with each stay, and the GPU works at least half of the time.
 func (m *Member) stayLeft(now time.Time) time.Duration {
@@ -150,8 +156,9 @@ func (g *Group) WithKey(key string) *Member {
 	return nil
 }
 
-// Ready says whether requests can reach the member soon. Without a name, it says so of all members.
-func (g *Group) Ready(name string) bool {
+// Ready says whether requests can reach the member soon. Without a name, it says so of all members. With ifFree, a full
+// member is not ready.
+func (g *Group) Ready(name string, ifFree bool) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	found := false
@@ -160,7 +167,7 @@ func (g *Group) Ready(name string) bool {
 			continue
 		}
 		found = true
-		if g.outOfReach(m) != nil {
+		if g.outOfReach(m) != nil || ifFree && m.full() {
 			return false
 		}
 	}
@@ -171,8 +178,7 @@ func (g *Group) Ready(name string) bool {
 func (g *Group) Enter(ctx context.Context, m *Member, ifFree bool) (*turn, error) {
 	t := &turn{member: m, came: time.Now(), result: make(chan error, 1), ifFree: ifFree}
 	g.mu.Lock()
-	limit := seconds(m.WaitS)
-	if m.Alone && m.server != nil && m.server.wait > limit { // in a sleep group, requests also wait during a pause
+	if m.full() {
 		m.counts.waited(0, errNoRoom)
 		g.mu.Unlock()
 		return nil, errNoRoom
@@ -181,7 +187,7 @@ func (g *Group) Enter(ctx context.Context, m *Member, ifFree bool) (*turn, error
 	g.plan()
 	g.mu.Unlock()
 
-	ctx, cancel := context.WithTimeoutCause(ctx, limit, errNoRoom)
+	ctx, cancel := context.WithTimeoutCause(ctx, seconds(m.WaitS), errNoRoom)
 	defer cancel()
 	var err error
 	select {
