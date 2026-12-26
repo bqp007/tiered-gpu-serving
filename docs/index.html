@@ -197,7 +197,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 #design #live svg{min-width:0}#live .no{font-variant-numeric:tabular-nums}#live figcaption{margin-top:16px}
 #live .off{opacity:.38}
 #live .hot{stroke:var(--em);stroke-width:3.5}
-#live .rq{fill:var(--em)}#live .down>:not(.no){opacity:.35}#live [data-scaler].hot{stroke:var(--ink)}
+#live .dot circle{stroke:currentColor;stroke-width:1.2}#live .under{fill:var(--bg)}#live .requests.off{opacity:1}#live .off .dot{opacity:.38}#live .down>:not(.no){opacity:.35}#live [data-scaler].hot{stroke:var(--ink)}
 #live [data-part=tier2] .bx{stroke:var(--em)}
 #live .f1b{fill:color-mix(in srgb,var(--t1) 45%,var(--bg))}#live .f2b{fill:color-mix(in srgb,var(--em) 45%,var(--bg))}
 #live input{appearance:none;display:block;width:100%;height:32px;margin:6px 0 4px;cursor:pointer;background:var(--steps),linear-gradient(var(--em),var(--em)) 0/calc(var(--p)*100%) 5px no-repeat,linear-gradient(var(--rule),var(--rule)) 0/100% 5px no-repeat}
@@ -437,19 +437,20 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 
 <section class="band" id="d-how"><div class="w">
 <h2>6. How it works</h2>
-<figure id="live"><svg role="img" aria-label="Animation in eight steps. On the left is tier 3, sleep groups. Two machines each have one GPU with room for two awake models, and system RAM for the sleeping ones. A request goes to the main copy of its deployment. When that copy is asleep, an idle one sleeps and it wakes. When machine 1 is lost, the second copy on machine 2 wakes and answers. When machine 1 is back, the main copies wake again. On the right are tier 1 and tier 2, with one scaler that starts and stops the copies of both. In tier 1, dedicated, X and Y planned four copies each and share six GPUs. When the traffic of Y grows, spare copies of X leave, and copies of Y start on their GPUs. When the traffic of X grows, the exchange goes the other way. In tier 2, warm slice, B and C planned four copies each and share six slices of two GPUs. When the traffic of B grows, spare copies of C leave, and copies of B start on their slices."></svg>
+<figure id="live"><svg role="img" aria-label="Animation in nine steps. The Traefik router receives all requests. Most go to tier 1, some to tier 2, and few, at irregular times, to tier 3. One scaler starts and stops the copies of tier 1 and tier 2. In tier 1, dedicated, X and Y planned four copies each and share six GPUs. When the traffic of Y grows, spare copies of X leave, and copies of Y start on their GPUs. When the traffic of X grows, the exchange goes the other way. In tier 2, warm slice, B and C planned four copies each and share six slices of two GPUs. When the traffic of B grows, spare copies of C leave, and copies of B start on their slices. In tier 3, sleep groups, two machines each have one GPU with room for two awake models, and system RAM for the sleeping ones. A request goes to the main copy of its deployment. When that copy is asleep, an idle one sleeps and it wakes. When machine 1 is lost, the second copy on machine 2 wakes and answers. When machine 1 is back, the main copies wake again."></svg>
 <input type="range" min="0" step="0.25" aria-label="Position in the animation">
 <div class="run"><div class="say">
-<p data-s="9"><strong>1. A request.</strong> Each letter is a deployment: one team's one model. Traefik sends a request for E to its main copy. E is awake, so the answer starts at once. The same holds for H.</p>
-<p data-s="10"><strong>2. Turns.</strong> I is asleep: its weights are in system RAM. G was idle the longest, so it sleeps, and I wakes in its room. In our test on two GPUs, the longest wait for this was 4.2&nbsp;s.</p>
-<p data-s="12"><strong>3. A machine is lost.</strong> Machine 1 does not answer, so Traefik sends the same request to the second copy on machine 2. H was idle the longest there, so it sleeps, and E 2nd wakes from system RAM.</p>
-<p data-s="14"><strong>4. The machine is back.</strong> It loads its models from disk, while machine 2 answers. Then its main copies wake. On machine 2, E 2nd sleeps and H wakes after 15&nbsp;s without a request for a second copy, before anyone asks for H.</p>
-<p data-s="10"><strong>5. The plan.</strong> The teams of X and Y planned four copies each, for their peaks, and share six GPUs. X needs two copies now, so its other two are spare. They stay until another deployment needs their GPUs.</p>
-<p data-s="10"><strong>6. Y grows.</strong> Spare copies of X finish their requests and leave. Copies of Y start on their GPUs. A cold start took 77 to 249&nbsp;s on an A100. Until then, requests above the capacity of Y get HTTP 429.</p>
-<p data-s="11"><strong>7. Y falls, X grows.</strong> The same rule works the other way. A needed copy never leaves for another deployment. So both teams reach their peaks with six GPUs instead of eight, if the peaks come at different times.</p>
-<p data-s="14"><strong>8. The same with slices.</strong> B and C are small models that must always answer at once. GPU 7 and GPU 8, in two machines, are each cut into three fixed slices of equal size. The traffic of B grows, so spare copies of C leave, and copies of B start on their slices.</p>
+<p data-s="12" data-about="tier1 tier2 tier3"><strong>1. Where requests go.</strong> Each letter is a deployment: one team's one model. Traefik sends each request to a copy of its deployment. Most requests are for the busy models in tier 1, some for the small ones in tier 2, and few for those in tier 3, which are often idle.</p>
+<p data-s="10" data-about="tier1 scaler"><strong>2. The plan.</strong> The teams of X and Y planned four copies each, for their peaks, and share six GPUs. X needs two copies now, so its other two are spare. They answer requests too, and stay until another deployment needs their GPUs.</p>
+<p data-s="10" data-about="tier1 scaler"><strong>3. Y grows.</strong> Spare copies of X finish their requests and leave. Copies of Y start on their GPUs. A cold start took 77 to 249&nbsp;s on an A100. Until then, requests above the capacity of Y get HTTP 429.</p>
+<p data-s="11" data-about="tier1 scaler"><strong>4. Y falls, X grows.</strong> The same rule works the other way. A needed copy never leaves for another deployment. So both teams reach their peaks with six GPUs instead of eight, if the peaks come at different times.</p>
+<p data-s="14" data-about="tier2 scaler"><strong>5. The same with slices.</strong> B and C are small models that must always answer at once. GPU 7 and GPU 8, in two machines, are each cut into three fixed slices of equal size. The traffic of B grows, so spare copies of C leave, and copies of B start on their slices.</p>
+<p data-s="9" data-about="tier3"><strong>6. Often idle.</strong> Two GPUs hold five deployments, E to I, each with a main copy and a second copy. A request for E goes to its main copy. E is awake, so the answer starts at once. The same holds for H.</p>
+<p data-s="10" data-about="tier3"><strong>7. Turns.</strong> I is asleep: its weights are in system RAM. G was idle the longest, so it sleeps, and I wakes in its room. In our test on two GPUs, the longest wait for this was 4.2&nbsp;s.</p>
+<p data-s="12" data-about="tier3"><strong>8. A machine is lost.</strong> Machine 1 does not answer, so Traefik sends the same request to the second copy on machine 2. H was idle the longest there, so it sleeps, and E 2nd wakes from system RAM.</p>
+<p data-s="14" data-about="tier3"><strong>9. The machine is back.</strong> It loads its models from disk, while machine 2 answers. Then its main copies wake. On machine 2, E 2nd sleeps and H wakes after 15&nbsp;s without a request for a second copy, before anyone asks for H.</p>
 </div><div class="btns"><button data-do="play">Play</button><button data-do="restart">Restart</button></div></div>
-<figcaption><strong>Figure 3.</strong> How it works, step by step (illustrative, and faster than in real use). Steps 1 to 4, tier 3: models take turns on a GPU. Steps 5 to 7, tier 1: copies get and give up whole GPUs. Step 8, tier 2: the same with slices of a GPU. Drag the bar to go to any point.</figcaption></figure>
+<figcaption><strong>Figure 3.</strong> How it works, step by step (illustrative, and faster than in real use). Step 1: where requests go. Steps 2 to 4, tier 1: copies get and give up whole GPUs. Step 5, tier 2: the same with slices of a GPU. Steps 6 to 9, tier 3: models take turns on a GPU. Drag the bar to go to any point.</figcaption></figure>
 <h3 id="d-tiers">6.1 Tiers and placement</h3>
 <div class="scroll"><table class="stack">
 <caption>Table 4. The three tiers, and which models fit each one.</caption>
@@ -500,10 +501,10 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 
 <h3 id="d-sleep">6.2 Sleep groups</h3>
 <ul>
-<li>A group is one container on one GPU: the vLLM servers of its members, and the program <code>tgs-gpu</code> in front of them. Two groups on two machines hold each other's second copies (<a class="ref" href="#live" data-step="3">Figure 3, step 3</a>).</li>
+<li>A group is one container on one GPU: the vLLM servers of its members, and the program <code>tgs-gpu</code> in front of them. Two groups on two machines hold each other's second copies (<a class="ref" href="#live" data-step="8">Figure 3, step 8</a>).</li>
 <li><strong>No idle timeout.</strong> A member sleeps only when another one needs its memory.</li>
-<li><strong>Main copies come back.</strong> The router asks a main copy first. When nobody waits and no second copy in the group had a request in the last 15&nbsp;s, main copies wake without a request, in free room or in that of the second copies. So the first request after a failure or a busy time usually finds its model awake, if the main copies of the group fit on its GPU together (<a class="ref" href="#live" data-step="4">Figure 3, step 4</a>).</li>
-<li><strong>Who makes room:</strong> idle members first, the longest unused first (<a class="ref" href="#live" data-step="2">Figure 3, step 2</a>). If that is not enough, or another member already waits for room, the router asks the second copy. If it is not enough there either, a busy one pauses there.</li>
+<li><strong>Main copies come back.</strong> The router asks a main copy first. When nobody waits and no second copy in the group had a request in the last 15&nbsp;s, main copies wake without a request, in free room or in that of the second copies. So the first request after a failure or a busy time usually finds its model awake, if the main copies of the group fit on its GPU together (<a class="ref" href="#live" data-step="9">Figure 3, step 9</a>).</li>
+<li><strong>Who makes room:</strong> idle members first, the longest unused first (<a class="ref" href="#live" data-step="7">Figure 3, step 7</a>). If that is not enough, or another member already waits for room, the router asks the second copy. If it is not enough there either, a busy one pauses there.</li>
 <li><strong>Turns.</strong> The oldest waiting request gets the next room. A busy member stays on the GPU for at least as long as its last sleep and wake took together. Shorter stays would only move weights, and longer ones would only make the others wait.</li>
 <li><strong>One wait limit.</strong> A request waits for its turn at one copy. If that copy passes it on after a wait, the limit starts again at the other one.</li>
 </ul>
@@ -515,7 +516,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <li><strong>It applies the records.</strong> It also replaces failed copies, and brings in a new version or a changed tier by itself, as <code>tgs apply</code> does by hand.</li>
 <li><strong>Needed copies:</strong> so many that the load stays below 70%, and one more when requests wait long inside them. One is no longer needed when the others would have carried each of the last 30 minutes with at most 60% load. Never fewer than the <strong>floor</strong>: one, two when no outage is accepted, or more when the traffic of the last 7 days never got low.</li>
 <li><strong>Spare copies:</strong> the other planned ones. More than the planned copies run only for a short time, as during an update.</li>
-<li><strong>When GPUs are short,</strong> spare copies make room for needed ones: first those of the least important deployment, then those with the fewest requests (<a class="ref" href="#live" data-step="6">Figure 3, step 6</a>). A needed copy never stops for another deployment. Free GPUs go by priority, to needed copies first.</li>
+<li><strong>When GPUs are short,</strong> spare copies make room for needed ones: first those of the least important deployment, then those with the fewest requests (<a class="ref" href="#live" data-step="3">Figure 3, step 3</a>). A needed copy never stops for another deployment. Free GPUs go by priority, to needed copies first.</li>
 <li><strong>Requests queue inside the copies,</strong> up to the accepted wait. A copy where a request would wait longer is full, and refuses it at once. When all are full, the deployment's sleeping copy answers, if it has one. Else the client gets HTTP 429, after the router has tried three times.</li>
 <li><strong>A model that may share</strong> gets copies of its own when it is too busy to share: it had requests in more than half of the last 30 minutes. When that was not so for 30 minutes, its sleeping copies answer again.</li>
 <li><strong>Headroom:</strong> when any one machine is lost, its floor copies find GPUs on the others: free ones, or those of spare copies. This holds for the deployments that accept no outage, or for all (<code>headroom_scope</code>). Traffic comes first: spare copies that their own traffic needs again stay, and the headroom shrinks until this traffic falls. A copy above the floor that still has to start leaves the headroom alone, and waits.</li>
@@ -1205,109 +1206,140 @@ addEventListener('scroll',mark,{passive:true});addEventListener('hashchange',mar
 const fig=document.getElementById('live'),svg=fig.querySelector('svg'),bar=fig.querySelector('input'),says=[...fig.querySelectorAll('.say p')];
 const starts=[0];for(const p of says)starts.push(starts.at(-1)+Number(p.dataset.s)); // of each step, in seconds
 const end=starts.at(-1),toRead=1.5,at=(step,s)=>starts[step-1]+toRead+s; // s seconds after the reader had time to look
+const last=(list,t)=>list.findLast(e=>e[0]<=t)||list[0];
 
-// Left. Each copy with its places in time: 0 and 1 are the two on the GPU, -1 is system RAM.
-const lost=[at(3,.6),at(4,-1)],loaded=at(4,2.2); // machine 1
+// Tiers 1 and 2. How many of its four planned copies each deployment needs, and each copy with its place, start and end.
+const deployments={X:{tier:1,fill:'f1',needs:[[-9,2],[at(4,1.6),3],[at(4,3.4),4]]},Y:{tier:1,fill:'f1b',needs:[[-9,2],[at(3,.8),3],[at(3,2.8),4],[at(4,.8),2]]},
+  B:{tier:2,fill:'f2',needs:[[-9,2],[at(5,4.5),3],[at(5,6.5),4]]},C:{tier:2,fill:'f2b',needs:[[-9,2]]}},planned=[0,1,2,3],toLoad=1.4,toLeave=1;
+const owned=[['X',0,-9,999],['X',1,-9,999],['X',2,-9,at(3,4.6)],['X',3,-9,at(3,2.6)],['Y',4,-9,999],['Y',5,-9,999],
+  ['Y',3,at(3,2.8),at(4,3.2)],['Y',2,at(3,4.8),at(4,5.2)],['X',3,at(4,3.4),999],['X',2,at(4,5.4),999],
+  ['B',0,-9,999],['B',3,-9,999],['C',1,-9,999],['C',4,-9,999],['C',2,-9,at(5,8.3)],['C',5,-9,at(5,6.3)],['B',5,at(5,6.5),999],['B',2,at(5,8.5),999]];
+
+// Tier 3. Each copy with its places in time: 0 and 1 are the two on the GPU, -1 is system RAM.
+const lost=[at(8,.6),at(9,-1)],loaded=at(9,2.2),quiet=[at(9,3.2),at(9,6)]; // machine 1 is away and loads; no request for a second copy on machine 2
 const copies={
   1:{E:[[-9,0],[lost[1]-.8,-1],[loaded,0]],F:[[-9,1],[lost[1]-.8,-1],[loaded,1]],G:[[-9,-1]],H:[[-9,-1]],I:[[-9,-1]]},
-  2:{G:[[-9,0],[at(2,2.2),-1]],H:[[-9,1],[at(3,5.2),-1],[at(4,7),1]],I:[[-9,-1],[at(2,3.1),0]],E:[[-9,-1],[at(3,6.1),1],[at(4,6.1),-1]],F:[[-9,-1]]}};
+  2:{G:[[-9,0],[at(7,2.2),-1]],H:[[-9,1],[at(8,5.2),-1],[at(9,7),1]],I:[[-9,-1],[at(7,3.1),0]],E:[[-9,-1],[at(8,6.1),1],[at(9,6.1),-1]],F:[[-9,-1]]}};
 const mains={1:['E','F'],2:['G','H','I']};
-// Each request: when it comes, for which copy, the machines that are asked, and when that copy is awake.
-// It reaches the first machine after 1.6 s, and the second one after 3.7 s (see way). Only then may a model sleep for it.
-const requests=[[at(1,.5),'E',[1]],[at(1,3),'H',[2]],[at(2,.5),'I',[2],at(2,4)],[at(3,1.4),'E',[1,2],at(3,7)],[at(4,-.9),'E',[2]],[at(4,8),'E',[1]]];
-const quiet=[at(4,3.2),at(4,6)]; // no request for a second copy on machine 2
 
-// Right. Each deployment with its tier, and how many of its four planned copies the traffic needs. Each copy with its place, start and end.
-const deployments={X:{tier:1,fill:'f1',needs:[[-9,2],[at(7,1.6),3],[at(7,3.4),4]]},Y:{tier:1,fill:'f1b',needs:[[-9,2],[at(6,.8),3],[at(6,2.8),4],[at(7,.8),2]]},
-  B:{tier:2,fill:'f2',needs:[[-9,2],[at(8,4.5),3],[at(8,6.5),4]]},C:{tier:2,fill:'f2b',needs:[[-9,2]]}},planned=[0,1,2,3];
-const owned=[['X',0,-9,999],['X',1,-9,999],['X',2,-9,at(6,4.6)],['X',3,-9,at(6,2.6)],['Y',4,-9,999],['Y',5,-9,999],
-  ['Y',3,at(6,2.8),at(7,3.2)],['Y',2,at(6,4.8),at(7,5.2)],['X',3,at(7,3.4),999],['X',2,at(7,5.4),999],
-  ['B',0,-9,999],['B',3,-9,999],['C',1,-9,999],['C',4,-9,999],['C',2,-9,at(8,8.3)],['C',5,-9,at(8,6.3)],['B',5,at(8,6.5),999],['B',2,at(8,8.5),999]];
+// Requests for tier 3, few and at irregular times: when, for which model, the machines that are asked, and when its copy is awake.
+// One reaches the first machine after 1.6 s, and the second one after 3.7 s (see trip). Only then may a model sleep for it.
+const requests=[[2.1,'G',[2]],[7.4,'E',[1]],[13.2,'F',[1]],[22.5,'H',[2]],[26.1,'E',[1]],[36.7,'G',[2]],[45.2,'F',[1]],[52.6,'H',[2]],
+  [at(6,.5),'E',[1]],[at(6,3),'H',[2]],[at(7,.5),'I',[2],at(7,4)],[at(8,1.4),'E',[1,2],at(8,7)],[at(9,-.9),'E',[2]],[at(9,8),'E',[1]]]
+  .map(([from,name,machines,awake])=>({from,name,machines,awake,tier:3,fill:'f3'}));
+// Requests for tiers 1 and 2: a random stream, the same at every visit. A deployment that needs more copies gets more of them.
+const soonest=1.4,latest=3.2; // seconds until such a request reaches its copy, on any screen
+let seed=7;const random=()=>(seed=seed*48271%2147483647)/2147483647;
+for(let from=-3;from<end;){
+  const perSecond=Object.entries(deployments).map(([name,d])=>[name,(d.tier===1?.5:.15)*last(d.needs,from+soonest)[1]]),all=perSecond.reduce((sum,[,n])=>sum+n,0);
+  let pick=random()*all;const[name]=perSecond.find(([,n])=>(pick-=n)<0),{tier,fill}=deployments[name];
+  const ready=owned.filter(([n,,start,stop])=>n===name&&start+toLoad<=from+soonest&&stop-toLeave>from+latest);
+  if(!requests.some(r=>r.tier===3&&Math.abs(r.from-from)<.1))requests.push( // none on top of one for tier 3
+    {from,name,tier,fill,place:ready[Math.floor(random()*ready.length)][1]});
+  from+=(.7+.6*random())/all}
 
+// Where things are, for a wide and for a small screen. The small one opens either tiers 1 and 2, or tier 3; the others are bars.
+const wide={box:'0 0 1000 510',from:[500,6],router:[445,231,110,56],trunk:{1:409,2:409,3:591},tiers:{1:[15,1],2:[15,300],3:[641,1]},open:[1,2,3],heights:{1:217,2:208,3:507},
+    pad:14,entry:358,machines:[45,295],scaler:[59,238]};
+const narrow={box:'0 0 380 564',from:[306,22],router:[1,2,110,40],trunk:{1:13,2:13,3:13},pad:5,entry:-5};
+const narrow12={...narrow,tiers:{1:[30,49],2:[30,325],3:[30,535]},open:[1,2],heights:{1:210,2:204},scaler:[74,272]};
+const narrow3={...narrow,tiers:{1:[30,49],2:[30,83],3:[30,119]},open:[3],heights:{3:444},machines:[41,247]};
 const small=matchMedia('(max-width:760px)');
-let L,ways,t=0;const part=k=>svg.querySelector(k),write=(el,s)=>{if(el.textContent!==s)el.textContent=s};
-const W=58,H=46,slotX=i=>22+i*64,ramX=i=>15+i*64,gpuY=44,ramY=130,gpuMid=67;
+let L,trips,t=0;const part=k=>svg.querySelector(k),write=(el,s)=>{if(el.textContent!==s)el.textContent=s};
+const W=58,H=46,slotX=i=>22+i*64,ramX=i=>15+i*64,gpuY=44,ramY=130,gpuMid=67,busY=110,panelY=122; // inside a machine, and inside a frame of tier 1 or 2
+const placeOf={1:i=>[1+i*57.6,125,54,58],2:i=>[3+i%3*55+Math.floor(i/3)*176,125,52,50]}; // by tier, of a copy: x, y, width, height
+const middleOf=(tier,i)=>{const[x,,w]=placeOf[tier](i);return L.tiers[tier][0]+x+w/2};
+const doorY=m=>L.tiers[3][1]+L.machines[m-1]+gpuMid;
+const hub=()=>[L.router[0]+L.router[2]/2,L.router[1]+L.router[3]/2],way=(tier,x,y)=>[hub(),[L.trunk[tier],hub()[1]],[L.trunk[tier],y],[x,y]]; // from the router
+
 const text=(x,y,s,c='',a='')=>`<text x="${x}" y="${y}" class="${c}" ${a}>${s}</text>`,mid='text-anchor="middle"';
 const rect=(x,y,w,h,c,a='')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" class="${c}" ${a}/>`;
+const line=(points,arrow='marker-end="url(#ml)"')=>`<polyline class="ln" points="${points.join(' ')}" ${arrow}/>`;
+const heading=(tier,x,y)=>{const[title,about,aboutX]={1:['Tier 1 · Dedicated','busy models on whole GPUs',144],2:['Tier 2 · Warm slice','small models on MIG slices',156],
+  3:['Tier 3 · Sleep groups','often idle models take turns',172]}[tier];return text(x,y,title,'b')+text(x+aboutX,y,about,'s')};
 
-function machine(m){const[x,y]=L.m[m];
-  return `<g data-m="${m}" transform="translate(${x} ${y})">${rect(0,0,344,188,'pn')}${text(14,24,'Machine '+m,'b')}${text(102,24,'main copies: '+mains[m].join(', '),'s')}
+function frameOf(tier){ // a tier under the requests: its frame, the lines from the router, and what its deployments need
+  const[x,y]=L.tiers[tier];if(!L.open.includes(tier))return line(way(tier,x-L.pad-2,y+14));
+  const frame=rect(x-L.pad,y,344+2*L.pad,L.heights[tier],'fr')+heading(tier,x,y+27);
+  if(tier===3)return frame+line(way(3,x-2,doorY(1)))+line(way(3,x-2,doorY(2)));
+  const places=[0,1,2,3,4,5].map(i=>middleOf(tier,i)),bus=y+busY;
+  return frame+line(way(tier,L.entry>0?places[0]:places[5],bus),'')+places.map(px=>line([[px,bus],[px,y+panelY]])).join('')
+    +Object.entries(deployments).filter(([,d])=>d.tier===tier).map(([name,d],i)=>text(x,y+58+i*28,name,'b')+text(x+20,y+58+i*28,'','',`data-need="${name}"`)
+      +planned.map(k=>[x+246+k*26,y+43+i*28,20,20]).map((box,k)=>rect(...box,'bx')+rect(...box,d.fill,`data-pip="${name}${k}"`)).join('')).join('')}
+function boxesOf(tier){ // a tier above the requests: its GPUs with their copies, or a bar
+  const[x,y]=L.tiers[tier];if(!L.open.includes(tier))return rect(x-L.pad,y,344+2*L.pad,28,'pn')+heading(tier,x,y+19);
+  if(tier===3)return machine(1)+machine(2);
+  const panels=tier===1?[1,2,3,4,5,6].map((gpu,i)=>[i*57.6,56,82,'GPU '+gpu]):[7,8].map((gpu,i)=>[i*176,168,76,`GPU ${gpu}, three MIG slices`]);
+  return `<g transform="translate(${x} ${y})">${panels.map(([px,w,h,name])=>rect(px,panelY,w,h,'pn')+text(px+w/2,panelY+h-6,name,'sm',mid)).join('')}
+  ${owned.map(([name,place],i)=>{const d=deployments[name],[px,py,w,h]=placeOf[tier](place);
+    return d.tier!==tier?'':`<g data-o="${i}" transform="translate(${px} ${py})">${rect(0,0,w,h,'bx')}${rect(0,0,w,h,d.fill+' fill')}${text(w/2,h/2-3,name,'b n',mid)}${text(w/2,h/2+14,'','sm st',mid)}</g>`}).join('')}</g>`}
+function machine(m){
+  return `<g data-m="${m}" transform="translate(${L.tiers[3][0]} ${L.tiers[3][1]+L.machines[m-1]})">${rect(0,0,344,188,'pn')}${text(14,24,'Machine '+m,'b')}${text(102,24,'main copies: '+mains[m].join(', '),'s')}
   ${rect(14,36,138,62,'bx')}${text(164,62,'GPU','b')}${text(164,80,'room for two awake models','s')}${text(15,122,'System RAM: models that are asleep','s')}
   ${Object.keys(copies[m]).map(c=>`<g data-c="${m}${c}">${rect(0,0,W,H,'zz')}${rect(0,0,W,H,'f3 aw')}${text(W/2,20,mains[m].includes(c)?c:c+' 2nd','b n',mid)}${text(W/2,37,'','sm st',mid)}</g>`).join('')}
   ${text(330,62,'','b no','text-anchor="end"')}</g>`}
+function scaler(){
+  const[x,y]=L.scaler,middle=x+128;
+  return line([[middle,y],[middle,L.tiers[1][1]+L.heights[1]+2]])+line([[middle,y+40],[middle,L.tiers[2][1]-2]])
+    +rect(x,y,256,40,'bx','data-scaler')+text(middle,y+17,'Scaler','b',mid)+text(middle,y+33,'starts and stops copies, in minutes','s',mid)}
 
-const placeOf={1:i=>[1+i*57.6,134,54,58],2:i=>[3+i%3*55+Math.floor(i/3)*176,427,52,50]}; // by tier, of a copy: x, y, width, height
-function frameOf(tier,y,h,title,about,aboutX){ // of tier 1 or 2, with a line for each deployment
-  return rect(-14,y,372,h,'fr')+text(0,y+27,title,'b')+text(aboutX,y+27,about,'s')
-    +Object.entries(deployments).filter(([,d])=>d.tier===tier).map(([name,d],i)=>text(0,y+58+i*28,name,'b')+text(20,y+58+i*28,'','',`data-need="${name}"`)
-      +planned.map(k=>[246+k*26,y+43+i*28,20,20]).map((box,k)=>rect(...box,'bx')+rect(...box,d.fill,`data-pip="${name}${k}"`)).join('')).join('')}
-
-function draw(){ // L: where things are; trunk is the line from Traefik down the machines, frame the one of tier 3, right the start of the others
-  L=small.matches?{box:'0 0 380 506',traefik:[26,42,120,46],apps:[366,65],trunk:12,m:{1:[27,102],2:[27,302]},frame:[1,1,378,504],right:18}
-    :{box:'0 0 1000 497',traefik:[84,206,106,56],apps:[14,234],trunk:137,m:{1:[254,46],2:[254,288]},frame:[1,1,610,495],right:641};
-  const[tx,ty,tw,th]=L.traefik,cy=ty+th/2,entry=m=>`${tx+tw/2},${cy} ${L.trunk},${cy} ${L.trunk},${L.m[m][1]+gpuMid} ${L.m[m][0]-2},${L.m[m][1]+gpuMid}`;
+function draw(){ // the requests move above the frames and lines, and under the router
+  const[x,y,w,h]=L.router,inTiers=(each,c='')=>[1,2,3].map(tier=>`<g data-part="tier${tier}" class="${c}">${each(tier)}</g>`).join('');
   svg.setAttribute('viewBox',L.box);
   svg.innerHTML=`<defs><marker id="ml" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs>
-  <g data-part="tier3">${rect(...L.frame,'fr')}${text(15,28,'Tier 3 · Sleep groups','b')}${text(187,28,'models take turns, in seconds','s')}
-    <polyline class="ln" points="${L.apps} ${L.apps[0]<tx?tx:tx+tw},${cy}" marker-end="url(#ml)"/>${text(L.apps[0],cy-14,'requests','s',L.apps[0]<tx?'':'text-anchor="end"')}
-    <polyline class="ln" points="${entry(1)}" marker-end="url(#ml)"/><polyline class="ln" points="${entry(2)}" marker-end="url(#ml)"/>
-    ${rect(tx,ty,tw,th,'bx')}${text(tx+tw/2,cy-1,'Traefik','b',mid)}${text(tx+tw/2,cy+16,'router','s',mid)}
-    ${machine(1)}${machine(2)}
-    ${requests.map((r,i)=>`<g data-q="${i}"><circle class="rq" r="12"/>${text(0,5,r[1],'dk b',mid)}</g><g data-a="${i}">${'<circle class="rq" r="4.5"/>'.repeat(3)}</g>`).join('')}</g>
-  <g transform="translate(${L.right} 0)"><g data-part="tier1">${frameOf(1,1,216,'Tier 1 · Dedicated','whole GPUs, always awake',144)}
-    ${[1,2,3,4,5,6].map((gpu,i)=>rect(i*57.6,106,56,98,'pn')+text(i*57.6+28,125,'GPU '+gpu,'sm',mid)).join('')}${copiesOf(1)}</g>
-    <g data-part="scaler"><line class="ln" x1="172" y1="236" x2="172" y2="219" marker-end="url(#ml)"/><line class="ln" x1="172" y1="278" x2="172" y2="293" marker-end="url(#ml)"/>
-    ${rect(44,236,256,42,'bx','data-scaler')}${text(172,254,'Scaler','b',mid)}${text(172,271,'starts and stops copies, in minutes','s',mid)}</g>
-    <g data-part="tier2">${frameOf(2,295,201,'Tier 2 · Warm slice','slices of a GPU, always awake',156)}
-    ${[7,8].map((gpu,i)=>rect(i*176,400,168,84,'pn')+text(i*176+84,419,`GPU ${gpu}, three MIG slices`,'sm',mid)).join('')}${copiesOf(2)}</g></g>`;
-  ways=requests.map(way)}
-const copiesOf=tier=>owned.map(([name,place],i)=>{const d=deployments[name],[x,y,w,h]=placeOf[tier](place);
-  return d.tier!==tier?'':`<g data-o="${i}" transform="translate(${x} ${y})">${rect(0,0,w,h,'bx')}${rect(0,0,w,h,d.fill+' fill')}${text(w/2,h/2-3,name,'b n',mid)}${text(w/2,h/2+14,'','sm st',mid)}</g>`}).join('');
+  ${L===wide?line([L.from,[hub()[0],y-2]])+text(518,18,'requests','s'):line([L.from,[x+w+2,hub()[1]]])+text(L.from[0]+13,27,'requests','s')}
+  ${inTiers(frameOf)}
+  ${L===wide?[[1,424,150,'most'],[2,424,360,'some'],[3,576,360,'few','text-anchor="end"']].map(([tier,lx,ly,s,a])=>`<g data-part="tier${tier}">${text(lx,ly,s,'b',a)}${text(lx,ly+17,'requests','s',a)}</g>`).join(''):''}
+  ${inTiers(tier=>requests.map((r,i)=>r.tier===tier?`<g data-q="${i}"><circle class="under" r="11"/><g class="on dot"><circle class="${r.fill}" r="11"/>${text(0,5,r.name,'b n',mid)}</g></g>`:'').join(''),'requests')}
+  ${rect(x,y,w,h,'bx')}${text(x+w/2,y+h/2-1,'Traefik','b',mid)}${text(x+w/2,y+h/2+15,'router','s',mid)}
+  ${inTiers(boxesOf)}${L.scaler?`<g data-part="scaler">${scaler()}</g>`:''}`;
+  trips=requests.map((r,i)=>({...trip(r),el:part(`[data-q="${i}"]`)}))}
 
-const ease=f=>f<=0?0:f>=1?1:f*f*(3-2*f),mix=(a,b,f)=>a+(b-a)*f,last=(list,t)=>list.findLast(e=>e[0]<=t)||list[0];
+const ease=f=>f<=0?0:f>=1?1:f*f*(3-2*f),mix=(a,b,f)=>a+(b-a)*f,lengths=points=>points.slice(1).map((p,i)=>Math.hypot(p[0]-points[i][0],p[1]-points[i][1]));
 function along(points,f){ // the point after the part f of the way
-  const d=points.slice(1).map((p,i)=>Math.hypot(p[0]-points[i][0],p[1]-points[i][1]));
-  let rest=Math.min(1,Math.max(0,f))*d.reduce((a,b)=>a+b,0),i=0;
+  const d=lengths(points);let rest=Math.min(1,Math.max(0,f))*d.reduce((a,b)=>a+b,0),i=0;
   while(i<d.length-1&&rest>d[i])rest-=d[i++];
   const k=d[i]?rest/d[i]:0;return[mix(points[i][0],points[i+1][0],k),mix(points[i][1],points[i+1][1],k)]}
-function way([t0,c,ms,open]){ // where one request goes: its legs, each [from, to, points], then the answer's way back
-  const[tx,ty,tw,th]=L.traefik,hub=[tx+tw/2,ty+th/2],to=m=>[hub,[L.trunk,hub[1]],[L.trunk,L.m[m][1]+gpuMid],[L.m[m][0]-14,L.m[m][1]+gpuMid]];
-  const legs=[[t0,t0+.6,[L.apps,hub]]];let s=t0+.7;
-  for(const m of ms.slice(0,-1)){legs.push([s,s+.9,to(m)],[s+1.3,s+2,to(m).reverse()]);s+=2.1}
-  const m=ms.at(-1);legs.push([s,s+.9,to(m)]);s=Math.max(s+.9,open||0);
-  const slot=last(copies[m][c],s)[1],place=[L.m[m][0]+slotX(slot)+W/2,L.m[m][1]+gpuY+H/2],door=to(m).at(-1);
-  legs.push([s,s+.4,[door,place]]);
-  return{legs,m,c,from:s+.4,to:s+2.2,back:[...to(m).reverse(),L.apps]}}
+function trip(r){ // the legs of a request, each [from, to, points], and when its copy has it
+  const legs=[],go=(from,points,seconds=lengths(points).reduce((a,b)=>a+b,0)/330)=>{legs.push([from,from+seconds,points]);return from+seconds};
+  let s=go(r.from,[L.from,hub()],.7);const[x,y]=L.tiers[r.tier];
+  if(!L.open.includes(r.tier))s=go(s,way(r.tier,L.trunk[r.tier],y+14));
+  else if(r.tier<3){const px=middleOf(r.tier,r.place),bus=y+busY;s=go(s,[...way(r.tier,x+L.entry,bus),[px,bus],[px,bus+4]])}
+  else{
+    const door=m=>way(3,x-14,doorY(m));
+    for(const m of r.machines.slice(0,-1)){go(s,door(m),.9);go(s+1.3,door(m).reverse(),.7);s+=2.1} // no answer
+    const m=r.machines.at(-1);s=Math.max(go(s,door(m),.9),r.awake||0)}
+  return{...r,legs,arrives:s}}
 
 function render(){
-  const step=Math.min(says.length-1,starts.findLastIndex(s=>s<=t)),about=step<4?['tier3']:[step<7?'tier1':'tier2','scaler'];
+  const step=Math.min(says.length-1,starts.findLastIndex(s=>s<=t)),about=says[step].dataset.about.split(' ');
+  const layout=!small.matches?wide:about.includes('tier1')||about.includes('tier2')?narrow12:narrow3;if(layout!==L){L=layout;draw()}
   says.forEach((p,i)=>p.classList.toggle('on',i===step));
   bar.value=t;bar.style.setProperty('--p',t/end);bar.setAttribute('aria-valuetext',says[step].querySelector('strong').textContent);
-  for(const g of svg.querySelectorAll('[data-part]')){const left=g.dataset.part==='tier3';g.style.display=small.matches&&left!==step<4?'none':'';g.classList.toggle('off',!about.includes(g.dataset.part))}
-  for(const m of[1,2]){
-    const down=m===1&&t>=lost[0]&&t<lost[1],loads=m===1&&t>=lost[1]&&t<loaded,g=part(`[data-m="${m}"]`);
+  for(const g of svg.querySelectorAll('[data-part]'))g.classList.toggle('off',!about.includes(g.dataset.part));
+  for(const{legs,arrives,el}of trips){
+    const shown=t>=legs[0][0]&&t<arrives;el.style.display=shown?'':'none';if(!shown)continue;el.style.opacity=Math.min(1,(arrives-t)/.15);
+    const[from,to,points]=legs.findLast(l=>l[0]<=t);el.setAttribute('transform',`translate(${along(points,(t-from)/(to-from))})`)}
+  for(const g of svg.querySelectorAll('[data-m]')){
+    const m=Number(g.dataset.m),down=m===1&&t>=lost[0]&&t<lost[1],loads=m===1&&t>=lost[1]&&t<loaded;
     g.classList.toggle('down',down);
     write(g.querySelector('.no'),down?'no answer':m===2&&t>=quiet[0]&&t<quiet[1]?`E 2nd idle: ${Math.round((t-quiet[0])/(quiet[1]-quiet[0])*15)} s`:'');
     Object.entries(copies[m]).forEach(([c,places],i)=>{
       const now=last(places,t),before=places[places.indexOf(now)-1]||now,f=ease((t-now[0])/.8),el=part(`[data-c="${m}${c}"]`);
       const x=p=>p<0?ramX(i):slotX(p),y=p=>p<0?ramY:gpuY,gpu=p=>p<0?0:1;
       el.setAttribute('transform',`translate(${mix(x(before[1]),x(now[1]),f)} ${mix(y(before[1]),y(now[1]),f)})`);
-      const awake=down||loads?0:mix(gpu(before[1]),gpu(now[1]),f);
+      const awake=down||loads?0:mix(gpu(before[1]),gpu(now[1]),f),answers=trips.some(r=>r.tier===3&&r.machines.at(-1)===m&&r.name===c&&t>=r.arrives&&t<r.arrives+1.8);
       el.querySelector('.aw').style.opacity=awake;el.querySelector('.zz').style.strokeOpacity=1-awake;el.classList.toggle('on',awake>.5);
-      write(el.querySelector('.st'),down?'':loads?'loads':f<1?(now[1]<0?'sleeps':'wakes'):now[1]<0?'asleep':'awake');
-      el.querySelector('.aw').classList.toggle('hot',ways.some(w=>w.m===m&&w.c===c&&t>=w.from&&t<w.to))})}
-  ways.forEach((w,i)=>{
-    const q=part(`[data-q="${i}"]`),leg=w.legs.findLast(l=>l[0]<=t),shown=leg&&t<w.from;
-    q.style.display=shown?'':'none';if(shown)q.setAttribute('transform',`translate(${along(leg[2],ease((t-leg[0])/(leg[1]-leg[0])))})`);
-    [...part(`[data-a="${i}"]`).children].forEach((dot,k)=>{const f=(t-w.from-.2-k*.16)/1.4;dot.style.display=f>0&&f<1?'':'none';if(f>0&&f<1)dot.setAttribute('transform',`translate(${along(w.back,f)})`)})});
-  const rank={};let busy=false;
-  for(const[name,d]of Object.entries(deployments)){rank[name]=0;const n=last(d.needs,t)[1];write(part(`[data-need="${name}"]`),`needs ${n} of 4 planned copies`);for(const k of planned)part(`[data-pip="${name}${k}"]`).style.opacity=k<n?1:0}
-  owned.forEach(([name,,from,to],i)=>{
-    const el=part(`[data-o="${i}"]`),here=t>=from&&t<to;el.style.display=here?'':'none';if(!here)return;
-    const loads=t<from+1.4,leaves=t>to-1,needed=rank[name]++<last(deployments[name].needs,t)[1]&&!loads;busy||=loads||leaves;
-    el.style.opacity=Math.min(1,(t-from)/.4,(to-t)/.4);el.querySelector('.fill').style.opacity=needed?1:loads?.15:0;el.classList.toggle('on',needed);
-    write(el.querySelector('.st'),loads?'loads':leaves?'leaves':needed?'needed':'spare')});
-  part('[data-scaler]').classList.toggle('hot',busy)}
+      write(el.querySelector('.st'),down?'':loads?'loads':f<1?(now[1]<0?'sleeps':'wakes'):now[1]<0?'asleep':answers?'answers':'awake');
+      el.querySelector('.aw').classList.toggle('hot',answers)})}
+  const running={};let busy=false;
+  for(const el of svg.querySelectorAll('[data-need]')){const name=el.dataset.need,n=last(deployments[name].needs,t)[1];write(el,`needs ${n} of 4 planned copies`);for(const k of planned)part(`[data-pip="${name}${k}"]`).style.opacity=k<n?1:0}
+  for(const el of svg.querySelectorAll('[data-o]')){
+    const[name,,start,stop]=owned[el.dataset.o],here=t>=start&&t<stop;el.style.display=here?'':'none';if(!here)continue;
+    const loads=t<start+toLoad,leaves=t>stop-toLeave,needed=(running[name]=(running[name]||0)+1)<=last(deployments[name].needs,t)[1]&&!loads;busy||=loads||leaves;
+    el.style.opacity=Math.min(1,(t-start)/.4,(stop-t)/.4);el.querySelector('.fill').style.opacity=needed?1:loads?.15:0;el.classList.toggle('on',needed);
+    write(el.querySelector('.st'),loads?'loads':leaves?'leaves':needed?'needed':'spare')}
+  part('[data-scaler]')?.classList.toggle('hot',busy)}
 
 // It plays while the figure is on the screen, unless the reader paused it or asked for less motion.
 const button=fig.querySelector('[data-do=play]'),still=matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -1321,8 +1353,8 @@ button.addEventListener('click',()=>play(!plays));
 fig.querySelector('[data-do=restart]').addEventListener('click',()=>{go(0);play(true)});
 for(const a of document.querySelectorAll('a[data-step]'))a.addEventListener('click',()=>{const n=Number(a.dataset.step);go(still?starts[n]-.1:starts[n-1]);play(!still)});
 new IntersectionObserver(([e])=>{seen=e.isIntersecting;play(plays)},{threshold:.5}).observe(fig.querySelector('.say')); // the sentence is below the picture
-small.addEventListener('change',()=>{draw();render()});
-draw();render();
+small.addEventListener('change',render);
+render();
 }</script>
 </body>
 </html>
