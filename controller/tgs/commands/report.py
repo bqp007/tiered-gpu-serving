@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -36,7 +36,7 @@ class Use:
     copies: float  # with devices of their own, on average
     gpus: float  # that these copies hold: a slice is a part of one
     used: float  # 0 to 1: the average traffic, in the copies' worth that the record states, of the copies held
-    full_minutes: int  # in which requests waited inside the copies: one serves less than its record says
+    full_minutes: float  # in which requests waited inside the copies: one serves less than its record says
 
     @property
     def unused_gpus(self) -> float:
@@ -113,7 +113,9 @@ def _use(company: Company, d: Deployment, traffic: Traffic, copies: float) -> Us
     if d.average_rps and traffic.known_minutes and copies > 0:
         used = min(1.0, traffic.average_rps / d.average_rps / copies)
     gpus = copies * _copy_gb(company, d) / company.gpu_types[d.gpu_type].memory_gb
-    full_minutes = sum(wait > long_wait_s(company, d) for wait in traffic.wait_s)
+    full_minutes = math.nan
+    if traffic.peak_rps == 0 or not all(map(math.isnan, traffic.wait_s)):  # without a request, nothing waited
+        full_minutes = sum(wait > long_wait_s(company, d) for wait in traffic.wait_s)
     return Use(d, traffic, copies, gpus, used, full_minutes)
 
 
@@ -143,9 +145,10 @@ def _move(company: Company, use: Use) -> Move:
         kept = peak_copies * suggestion.slice.memory_gb
     freed_gb = max(held - kept, 0.0)  # nan stays: 0 is not above it
     freed_gpus = freed_gb  # 0, or not known
-    if freed_gb > 0:
-        whole = _copy_gb(company, d) == d.gpus_per_copy * company.gpu_types[d.gpu_type].memory_gb
-        freed_gpus = use.copies * d.gpus_per_copy if whole else 0.0
+    if _copy_gb(company, d) < d.gpus_per_copy * company.gpu_types[d.gpu_type].memory_gb:
+        freed_gpus = 0.0  # it has no whole GPU, so this is known without a suggestion too
+    elif freed_gb > 0:
+        freed_gpus = use.copies * d.gpus_per_copy
     return Move(d, suggestion, held, peak_copies, freed_gb, freed_gpus)
 
 
@@ -248,13 +251,13 @@ def _team_rows(uses: list[Use]) -> list[list[object]]:
     for use in uses:
         teams[use.deployment.team].append(use)
     rows = []
-    for team, own in teams.items():
+    for team, own in sorted(teams.items(), key=lambda item: -sum(_known(use.unused_gpus) for use in item[1])):
         hardly_used = [use.deployment for use in own if use.used < HARDLY_USED]
         rows.append([
-            team, f"{sum(_known(use.gpus) for use in own):.1f}", f"{sum(_known(use.unused_gpus) for use in own):.1f}",
+            team, _total(use.gpus for use in own), _total(use.unused_gpus for use in own),
             ", ".join(d.name for d in hardly_used), ", ".join(d.name for d in hardly_used if d.may_share),
         ])  # fmt: skip
-    return sorted(rows, key=lambda row: -float(row[2]))
+    return rows
 
 
 def _use_row(use: Use) -> list[object]:
@@ -264,17 +267,17 @@ def _use_row(use: Use) -> list[object]:
     return [
         d.name, d.team, _number(traffic.known_minutes / MINUTES_A_DAY, 1), planned_copies(d) if planned else "unknown",
         _number(use.copies, 1), _number(use.gpus, 1), _percent(use.used), _number(d.average_rps),
-        _number(traffic.average_rps), _number(peak), _number(traffic.peak_rps), use.full_minutes,
+        _number(traffic.average_rps), _number(peak), _number(traffic.peak_rps), _number(use.full_minutes, 0),
         "yes" if d.may_share else "no",
     ]  # fmt: skip
 
 
 def _freed_gpus(moves: list[Move]) -> str:
     """By type, because a team that needs one type cannot use the other."""
-    freed: Counter[str] = Counter()
+    freed: dict[str, list[float]] = defaultdict(list)
     for move in moves:
-        freed[move.deployment.gpu_type] += _known(move.freed_gpus)
-    return ", ".join(f"{gpus:.1f} {gpu_type}" for gpu_type, gpus in sorted(freed.items()))
+        freed[move.deployment.gpu_type].append(move.freed_gpus)
+    return ", ".join(f"{gpu_type} {_total(gpus)}" for gpu_type, gpus in sorted(freed.items()))
 
 
 def _move_row(move: Move) -> list[object]:
@@ -297,6 +300,15 @@ def _percent(value: float) -> str:
 
 def _number(value: float | None, digits: int = 2) -> str:
     return "unknown" if value is None or math.isnan(value) else f"{value:.{digits}f}"
+
+
+def _total(values: Iterable[float]) -> str:
+    """Of numbers from 0 up. It says when some of them are not known."""
+    values = list(values)
+    known = [value for value in values if not math.isnan(value)]
+    if not known:
+        return "unknown"
+    return f"{'' if len(known) == len(values) else 'at least '}{sum(known):.1f}"
 
 
 def _gb(value: float) -> str:
