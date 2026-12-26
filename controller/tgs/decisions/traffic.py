@@ -25,12 +25,12 @@ class Traffic:
 
     @property
     def peak_rps(self) -> float:
-        return max((v for v in self.rps if not math.isnan(v)), default=0.0)
+        return max((v for v in self.rps if not math.isnan(v)), default=math.nan)
 
     @property
     def average_rps(self) -> float:
         known = [v for v in self.rps if not math.isnan(v)]
-        return sum(known) / len(known) if known else 0.0
+        return sum(known) / len(known) if known else math.nan
 
     @property
     def complete(self) -> bool:

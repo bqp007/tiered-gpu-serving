@@ -193,6 +193,8 @@ Run it as often as you want to act on it. Once a day, for example with cron, is 
 | Suggested moves | A tier for each deployment with the reason, and the GPU memory that the move would free. A missing field of the record is named. Then the whole GPUs that all moves together would free |
 | Sleep groups | The minutes in which the active members did not fit awake together, also with one other machine lost |
 
+What is not measured, or not in the record, shows as `unknown`. A sum with such a part says `at least`.
+
 It only reads Prometheus, and no other part needs it.
 
 The report finds a server by its label `model_name`. For a copy that `tgs` starts, that is the `name` of the record. A
