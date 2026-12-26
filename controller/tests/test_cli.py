@@ -24,9 +24,9 @@ def test_each_command_works_on_the_example_settings(tgs, tmp_path, capsys):
     assert tgs("files") == 0
     assert (tmp_path / "out/machines/gpu-c.internal/sleep-groups/small-1/tgs-gpu.json").exists()
     assert tgs("report") == 0 and (tmp_path / "out/report/report.md").exists()
-    assert "7.0 of 7 days" in (tmp_path / "out/report/report.md").read_text()
+    assert "Days of history: 7. No data: none" in (tmp_path / "out/report/report.md").read_text()
     assert tgs("report", "--days", "1") == 0
-    assert "1.0 of 1 days" in (tmp_path / "out/report/report.md").read_text()
+    assert "Days of history: 1. No data: none" in (tmp_path / "out/report/report.md").read_text()
     capsys.readouterr()
     assert tgs("scaler", "replay", "--days", "1") == 0
     output = capsys.readouterr().out

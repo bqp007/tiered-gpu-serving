@@ -32,7 +32,7 @@ def small(company):
 def record(deployments):
     """One copy holds 20 GB, and serves 10 RPS."""
     size = {"gpu_memory_gb": 20.0, "weights_gb": 4.0, "accepted_wait_s": 6.0}
-    base = replace(deployments["docs-search"], average_rps=10, **size)
+    base = replace(deployments["docs-search"], average_rps=10, prometheus_name=None, **size)
     return lambda name, **changes: replace(base, name=name, **changes)
 
 
@@ -60,6 +60,25 @@ def test_each_deployment_gets_a_tier_and_the_memory_it_frees(small, record):
     assert "idle 0%" in text  # why `busy` does not fit a sleep group
 
 
+def test_only_a_known_move_from_a_whole_gpu_counts_as_a_free_gpu(small, record):
+    whole = {"gpu_memory_gb": None, "may_share": False}
+    group = {"tier": "sleep_group", "copies": "auto", "sleep_groups": ("small-1", "small-2")}
+    records = {
+        "alone": record("alone", **whole),
+        "h100": record("h100", gpu_type="H100-80GB", **whole),
+        "shares-a-gpu": record("shares-a-gpu", gpu_memory_gb=40.0),
+        "too-large": record("too-large", **whole | {"weights_gb": 70.0}),
+        "silent": record("silent", **whole),  # a slice would fit, but nobody knows how many
+        "in-a-group": record("in-a-group", gpu_memory_gb=None, **group),  # lately with copies of its own
+    }
+    past = dict.fromkeys(records, QUIET) | {"silent": traffic(*[math.nan] * 100)}
+    report = build_report(small, records, past, dict.fromkeys(records, 2.0), [], NOW)
+    left = {move.deployment.name: move.freed_gpus for move in report.moves}
+    assert math.isnan(left.pop("silent"))
+    assert left == {"alone": 2, "h100": 2, "shares-a-gpu": 0, "too-large": 0, "in-a-group": 0}
+    assert "freed by all moves together: 2.0 A100-80GB, 2.0 H100-80GB." in render(report)
+
+
 def test_the_teams_with_the_most_unused_gpus_come_first(small, record):
     whole = {"gpu_memory_gb": None}
     records = {
@@ -75,8 +94,8 @@ def test_the_teams_with_the_most_unused_gpus_come_first(small, record):
     text = render(build_report(small, records, past, copies, [], NOW))
     # Two copies for 1.5 copies' worth; four for a tenth; a quarter of a GPU, half used.
     assert "| two | 4.2 | 4.0 | planned-badly |  |\n| one | 2.0 | 0.5 |  |  |\n| three | 0.0 | 0.0 |  |  |" in text
-    assert "| planned-badly | two | 3 | 4.0 | 4.0 | 2% | 10.00 | 1.00 | 30.00 | 1.00 | 0 | no |" in text
-    assert "| not-measured | three | 3 | unknown | unknown | unknown |" in text
+    assert "| planned-badly | two | 0.1 | 3 | 4.0 | 4.0 | 2% | 10.00 | 1.00 | 30.00 | 1.00 | 0 | no |" in text
+    assert "| not-measured | three | 0.0 | 3 | unknown | unknown | unknown |" in text
 
 
 def test_a_copy_that_serves_less_than_its_record_says_shows(small, record):
@@ -102,7 +121,10 @@ def test_minutes_in_which_a_sleep_group_is_too_small_are_counted_also_with_a_mac
 
 def test_the_report_reads_prometheus_and_writes_one_file(small, record, prometheus, tmp_path):
     company = replace(small, prometheus=replace(small.prometheus, url=prometheus.url))
-    text = write_report(company, {"chat-small": record("chat-small")}, tmp_path).read_text()
-    assert "7.0 of 7 days\n" in text
+    prometheus.deployments = ("org/chat-4b",)  # what its team called the server
+    records = {"chat-small": record("chat-small", prometheus_name="org/chat-4b"), "silent": record("silent")}
+    text = write_report(company, records, tmp_path).read_text()
+    assert "Days of history: 7. No data: silent\n" in text
     assert "| gpu-c | 0 | 25% | 12.0 GB |" in text and "somebody-elses-machine" not in text
-    assert "| chat-small | docs | 3 | 12.0 | 3.0 | 2% | 10.00 | 2.00 | 30.00 | 2.00 | 1" in text
+    assert "| chat-small | docs | 7.0 | 3 | 12.0 | 3.0 | 2% | 10.00 | 2.00 | 30.00 | 2.00 | 1" in text
+    assert "| silent | docs | 0.0 | 3 | unknown |" in text

@@ -7,7 +7,7 @@ import math
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from http.client import HTTPException
@@ -75,13 +75,15 @@ def _labels(result: dict, labels: tuple[str, ...], expr: str) -> tuple[str, ...]
         raise PrometheusError(f"no label {error} in the result of: {expr}") from error
 
 
-def traffic(company: Company, names: Iterable[str], start: datetime, end: datetime) -> dict[str, Traffic]:
+def traffic(
+    company: Company, deployments: Mapping[str, Deployment], start: datetime, end: datetime
+) -> dict[str, Traffic]:
     """Per deployment, one value per minute; nan throughout for one that Prometheus does not know."""
     source, client = company.prometheus, Client(company.prometheus)
     queries = (source.queries.requests_per_second, source.queries.requests_in_progress, source.queries.wait_in_copy_s)
     series = [client.per_minute(query, source.deployment_label, start, end) for query in queries]
     unknown = [math.nan] * (int((end - start) / MINUTE) + 1)
-    return {name: Traffic(*(values.get(name, unknown) for values in series)) for name in names}
+    return {n: Traffic(*(values.get(d.metrics_label, unknown) for values in series)) for n, d in deployments.items()}
 
 
 def average_copies(company: Company, deployments: Mapping[str, Deployment]) -> dict[str, float]:
@@ -89,5 +91,9 @@ def average_copies(company: Company, deployments: Mapping[str, Deployment]) -> d
     not know."""
     source, days = company.prometheus, company.placement.history_days
     query = f"avg_over_time(({source.queries.copies})[{days}d:5m])"
-    running = {name: count for (name,), count in Client(source).now(query, source.deployment_label).items()}
-    return {n: max(0.0, running[n] - len(d.sleep_groups)) for n, d in deployments.items() if n in running}
+    running = {label: count for (label,), count in Client(source).now(query, source.deployment_label).items()}
+    return {
+        name: max(0.0, running[d.metrics_label] - len(d.sleep_groups))
+        for name, d in deployments.items()
+        if d.metrics_label in running
+    }

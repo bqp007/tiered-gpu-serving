@@ -58,6 +58,8 @@ def test_a_wrong_company_setting_is_refused_by_name(tmp_path, change, message):
         ("docs-search", {"accepted_wait_s": 0}, "at least 1"),
         ("docs-search", {"restart_limit_s": 301}, "above max_restart_limit_s, 300"),
         ("chat-small", {"copies": "many"}, "copies: must be one of"),
+        ("docs-search", {"prometheus_name": "chat-small"}, "Prometheus calls chat-small 'chat-small' too"),
+        ("chat-large", {"prometheus_name": "org/chat"}, "remove prometheus_name"),
         ("docs-search", {"tier": "warm_slice"}, "needs `slice`"),
         ("docs-search", {"tier": "sleep_group"}, "needs `sleep_groups`"),
         # `tgs` starts copies only from a record that says all it needs:

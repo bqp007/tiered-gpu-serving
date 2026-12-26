@@ -25,7 +25,7 @@ class FakePrometheus(BaseHTTPRequestHandler):
     """2 RPS for each deployment that it knows, all the time, that wait 2 s, and one GPU per machine. It may ask for a
     token."""
 
-    deployments = ("chat-large", "chat-small", "search-rerank", "docs-search")
+    deployments = ("chat-large", "chat-small", "search-rerank", "Qwen/Qwen3-Embedding-0.6B")
     machines = ("gpu-a", "gpu-b", "gpu-c", "gpu-d", "somebody-elses-machine")
     token = None
 

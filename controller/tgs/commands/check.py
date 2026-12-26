@@ -80,11 +80,12 @@ def _metrics(company: Company, deployments: dict[str, Deployment]) -> Found:
     source = company.prometheus
     client = prometheus.Client(source)
     machine_and_gpu = (source.machine_label, source.gpu_label)
+    servers = [d.metrics_label for d in deployments.values()]
     for name, labels, expected in [
-        ("requests_per_second", (source.deployment_label,), deployments),
-        ("requests_in_progress", (source.deployment_label,), deployments),
-        ("wait_in_copy_s", (source.deployment_label,), deployments),
-        ("copies", (source.deployment_label,), deployments),
+        ("requests_per_second", (source.deployment_label,), servers),
+        ("requests_in_progress", (source.deployment_label,), servers),
+        ("wait_in_copy_s", (source.deployment_label,), servers),
+        ("copies", (source.deployment_label,), servers),
         ("gpu_utilization", machine_and_gpu, company.machines),
         ("gpu_memory_used_gb", machine_and_gpu, company.machines),
     ]:

@@ -57,7 +57,7 @@ Run `tgs apply` in the same way, because the key is in this container only.
 The check prints one line per connection and names what is missing. The lines about Prometheus may say `FAILED` for a
 good reason: a deployment that does not run yet has no metrics, and the GPU queries need NVIDIA's DCGM exporter, which
 only the report uses. A deployment also shows `FAILED` during the minutes in which the scaler starts or stops a copy of
-it.
+it, and when Prometheus knows the server of a team by [another name](#the-report).
 
 ## Change the tier of a deployment
 
@@ -187,13 +187,21 @@ Run it as often as you want to act on it. Once a day, for example with cron, is 
 
 | Section | What it shows |
 | --- | --- |
-| GPUs | Utilization and memory of each GPU |
+| GPUs | Utilization and memory of each GPU, and how many were at 0% in every sample |
 | GPUs by team | For each team, the GPUs that its deployments hold and how many of them its traffic leaves unused. It names the deployments that use less than 10% of theirs, and those of them that may share. The team with the most unused GPUs comes first |
-| The plan and the traffic | For each deployment, the planned and the measured average and peak, the copies planned and held, and the minutes in which its copies were full |
-| Suggested moves | A tier for each deployment with the reason, and the GPU memory that the move would free. A missing field of the record is named |
+| The plan and the traffic | For each deployment, the days measured, the planned and the measured average and peak, the copies planned and held, and the minutes in which its copies were full |
+| Suggested moves | A tier for each deployment with the reason, and the GPU memory that the move would free. A missing field of the record is named. Then the whole GPUs that all moves together would free |
 | Sleep groups | The minutes in which the active members did not fit awake together, also with one other machine lost |
 
 It only reads Prometheus, and no other part needs it.
+
+The report finds a server by its label `model_name`. For a copy that `tgs` starts, that is the `name` of the record. A
+server that its team starts often has another one, such as `Qwen/Qwen3-4B`: put it into the record as `prometheus_name`.
+Remove that line when `tgs` starts the copies. The history stays under the old name, so the deployment counts as new.
+
+Two teams may serve a model under the same name. As long as only the report reads your records, tell such servers apart
+by another label, such as `instance`: name it in `prometheus.deployment_label`, use it in the first four
+`prometheus.queries` in place of `model_name`, and write one record per server with `prometheus_name: 10.0.0.7:8000`.
 
 ## The code
 
