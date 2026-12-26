@@ -53,6 +53,19 @@ def test_the_check_shows_what_the_settings_mean(tgs, tmp_path, capsys):
     assert "note: chat-large plans 24 copies, and the devices of tgs hold 8" in output
 
 
+@pytest.mark.parametrize("groups, notes", [("small-2, small-1", 0), ("small-1, small-2", 1)])
+def test_the_check_names_a_group_whose_main_copies_take_turns(tgs, tmp_path, capsys, groups, notes):
+    """search-rerank has its main copy in small-1. A second copy there takes no room from it."""
+    record = tmp_path / "settings/deployments.yaml"
+    old = "sleep_groups: [small-2, small-1]\n    awake_memory_gb: 16"
+    assert old in record.read_text()
+    record.write_text(record.read_text().replace(old, f"sleep_groups: [{groups}]\n    awake_memory_gb: 75"))
+    assert tgs("check") == 0
+    note = "note: the main copies in small-1 need 79 GB, and its GPU has room for 76: they take turns"
+    output = capsys.readouterr().out
+    assert output.count("note:") == output.count(note) == notes
+
+
 def test_an_error_in_the_settings_is_one_line(tgs, tmp_path, capsys):
     (tmp_path / "settings/deployments.yaml").write_text("deployments: [{name: x}]")
     assert tgs("files") == 1
