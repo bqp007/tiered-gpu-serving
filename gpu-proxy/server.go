@@ -50,6 +50,7 @@ type server struct {
 	// Group.mu guards these.
 	requests int             // in progress
 	wait     time.Duration   // of a new request inside vLLM, before it runs
+	each     time.Duration   // how much longer the one after it waits
 	frozen   context.Context // ends when the server freezes; a new one follows when it goes on
 	giveUp   context.CancelFunc
 }
@@ -246,36 +247,38 @@ func (s *server) produced() string {
 }
 
 // backlog tells how long a new request would wait inside vLLM before it runs. vLLM takes the requests in the order in
-// which they came, so that is the number of those that wait, times the seconds between two answers that end.
+// which they came, and one goes in when another one ends. With 8 that run, for 2 seconds each, that is 4 a second.
 type backlog struct {
-	began time.Time // when no request waited for the last time
-	past  []progress
+	past []progress
 }
 
-// progress is the number of answers that had ended at a time.
+// progress is what vLLM had done at a time.
 type progress struct {
 	at    time.Time
-	ended float64
+	ended float64 // answers
+	ranS  float64 // the time that all of these ran, without their wait
 }
 
-const speedOver = time.Minute // the speed of the answers is measured over the last minute, because it changes
+const speedOver = time.Minute // the answers of the last minute count, because their length changes
 
-// wait is 0 until requests have waited for as long as the `limit` without a break: a shorter queue is a burst, which
-// ends by itself, and says little about the speed of the answers.
-func (b *backlog) wait(page string, limit time.Duration) time.Duration {
-	waiting, now := total(page, "vllm:num_requests_waiting"), progress{time.Now(), total(page, "vllm:request_success_total")}
-	if waiting == 0 || b.began.IsZero() {
-		*b = backlog{began: now.at}
+// look returns the wait of the next request, and how much longer each one after it waits. Both are 0 when none waits, and
+// as long as no answer has ended.
+func (b *backlog) look(page string) (wait, each time.Duration) {
+	now := progress{
+		at:    time.Now(),
+		ended: total(page, "vllm:request_inference_time_seconds_count"),
+		ranS:  total(page, "vllm:request_inference_time_seconds_sum"),
 	}
 	b.past = append(b.past, now)
-	for now.at.Sub(b.past[0].at) > speedOver {
+	for len(b.past) > 1 && now.at.Sub(b.past[1].at) >= speedOver && now.ended > b.past[1].ended {
 		b.past = b.past[1:]
 	}
-	if now.at.Sub(b.began) < limit {
-		return 0
+	waiting, ended := total(page, "vllm:num_requests_waiting"), now.ended-b.past[0].ended
+	if waiting == 0 || ended == 0 {
+		return 0, 0
 	}
-	first := b.past[0]
-	return seconds(waiting * now.at.Sub(first.at).Seconds() / max(1, now.ended-first.ended))
+	perAnswer := (now.ranS - b.past[0].ranS) / ended / max(1, total(page, "vllm:num_requests_running"))
+	return seconds(waiting * perAnswer), seconds(perAnswer)
 }
 
 // total adds up the series of one metric.

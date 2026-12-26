@@ -34,7 +34,7 @@ asleep, engine_dead = threading.Event(), threading.Event()
 goes_on_at = 0.0  # after a wake
 lock = threading.Lock()
 places = threading.Semaphore(int(ARGS[ARGS.index("--max-num-seqs") + 1]) if "--max-num-seqs" in ARGS else 256)
-count = {"arrived": 0, "running": 0, "waiting": 0, "done": 0, "steps": 0, "tokens": 0}
+count = {"arrived": 0, "running": 0, "waiting": 0, "done": 0, "ran_s": 0, "steps": 0, "tokens": 0}
 first_token_s: list[float] = []
 
 
@@ -48,7 +48,7 @@ def frozen() -> bool:
     return (DIR / f"{NAME}.frozen").exists()
 
 
-def add(**changes: int) -> None:
+def add(**changes: float) -> None:
     with lock:
         for name, change in changes.items():
             count[name] += change
@@ -68,6 +68,9 @@ def metrics() -> str:
             f"vllm:num_requests_waiting{{{label}}} {count['waiting']}.0",
             "# TYPE vllm:request_success_total counter",
             f"vllm:request_success_total{{{label}}} {count['done']}.0",
+            "# TYPE vllm:request_inference_time_seconds histogram",  # from the start of its run, without its wait
+            f"vllm:request_inference_time_seconds_count{{{label}}} {count['done']}.0",
+            f"vllm:request_inference_time_seconds_sum{{{label}}} {count['ran_s']}",
             "# TYPE vllm:generation_tokens_total counter",
             f"vllm:generation_tokens_total{{{label}}} {count['tokens']}.0",
             "# TYPE vllm:iteration_tokens_total histogram",
@@ -170,6 +173,7 @@ class Handler(BaseHTTPRequestHandler):
         add(waiting=1)
         with places:
             add(waiting=-1, running=1)
+            runs_from = time.monotonic()
             try:
                 hold_s = body.get("hold_s", HOLD_S)
                 if not body.get("stream"):
@@ -186,7 +190,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.part("data: [DONE]\n\n")
                 self.part("")
             finally:
-                add(running=-1, done=1)
+                add(running=-1, done=1, ran_s=time.monotonic() - runs_from)
 
     def next_token(self, seconds: float) -> None:
         time.sleep(seconds)

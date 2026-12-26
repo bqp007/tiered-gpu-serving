@@ -514,7 +514,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <li><strong>Needed copies:</strong> so many that the load stays below 70%, and one more when requests wait long inside them. One is no longer needed when the others would have carried each of the last 30 minutes with at most 60% load. Never fewer than the <strong>floor</strong>: one, two when no outage is accepted, or more when the traffic of the last 7 days never got low.</li>
 <li><strong>Spare copies:</strong> the other planned ones. More than the planned copies never run.</li>
 <li><strong>When GPUs are short,</strong> spare copies make room for needed ones: first those of the least important deployment, then those with the fewest requests. A needed copy never stops for another deployment. Free GPUs go by priority, to needed copies first.</li>
-<li><strong>When all copies are full,</strong> requests go to the deployment's sleeping copy, if it has one. Without one, they wait inside the copies. They get HTTP 429 once this queue has lasted for the accepted wait and a new request would wait longer than that.</li>
+<li><strong>When all copies are full,</strong> requests go to the deployment's sleeping copy, if it has one. Without one, they wait inside the copies. A request that would wait longer than the accepted wait gets HTTP 429 at once.</li>
 <li><strong>A model that may share</strong> has copies of its own only while it is too busy to share: it had requests in more than half of the last 30 minutes. After that, its sleeping copies answer again.</li>
 <li><strong>Headroom:</strong> when any one machine is lost, its floor copies find GPUs on the others: free ones, or those of spare copies. This holds for the deployments that accept no outage, or for all (<code>headroom_scope</code>). Traffic comes first: at a peak that needs the spare copies too, the headroom shrinks until the traffic falls.</li>
 <li><strong>Safety:</strong> it starts in dry run, has a kill switch, starts or stops at most four copies a minute, and lets no copy make room while metrics are missing.</li>
@@ -571,7 +571,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <tr><td>Both copies are down</td><td>As for one copy</td><td>503 at once, until one has loaded</td><td>Lost</td></tr>
 <tr class="group"><td colspan="4">A deployment with two or more copies on their own GPUs</td></tr>
 <tr><td>A copy crashes, freezes or loses its machine</td><td>At once, after 4&nbsp;s, or within 1&nbsp;s</td><td>Another copy answers</td><td>Lost on the failed copy</td></tr>
-<tr><td>All copies are full</td><td>When requests have waited in them for the accepted wait</td><td>Its sleeping copy answers, if it has one. Else 429, when the wait would be longer than the accepted wait</td><td>Not affected</td></tr>
+<tr><td>All copies are full</td><td>Within 1&nbsp;s</td><td>Its sleeping copy answers, if it has one. Else requests wait, and those that would wait longer than the accepted wait get 429</td><td>Not affected</td></tr>
 <tr class="group"><td colspan="4">Shared parts</td></tr>
 <tr><td>One router is lost</td><td>Seconds</td><td>The second router takes the address</td><td>Lost</td></tr>
 <tr><td>Scaler, Prometheus or report stops</td><td>By your own monitoring</td><td>Nothing changes</td><td>Not affected</td></tr>
@@ -731,7 +731,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <caption>Table 6. Time limits of <code>tgs-gpu</code>.</caption>
 <thead><tr><th>Limit</th><th>Value</th></tr></thead><tbody>
 <tr><td>Wait of a request for its turn in a sleep group. A copy that is asked next counts it anew</td><td><code>accepted_wait_s</code>, 10&nbsp;s when left out</td></tr>
-<tr><td>Queue inside a copy with a GPU of its own: a new request gets 429</td><td>When requests have waited there without a break for <code>accepted_wait_s</code>, and the new one would wait for longer than that. A shorter burst is never refused</td></tr>
+<tr><td>Queue inside a copy with a GPU of its own: a new request gets 429</td><td>When it would wait there longer than <code>accepted_wait_s</code>. The wait follows from the requests before it, how many run at the same time, and how long the answers of the last minute ran</td></tr>
 <tr><td>Pause of a request that has had its turn</td><td>None: it waits for the turns of the others. 3.2&nbsp;s at most in our test with four models</td></tr>
 <tr><td>Shortest stay of a busy member on the GPU</td><td>Its last sleep and its last wake together</td></tr>
 <tr><td>A server with requests makes no progress: it gets a test request</td><td>2&nbsp;s</td></tr>
@@ -1070,7 +1070,7 @@ scaler: {mode: dry_run}</code></pre>
 <tr><td>A member becomes too busy to share</td><td>–</td><td>Yes</td><td>–</td><td>It gets a GPU of its own, and gives it back. No request failed</td></tr>
 <tr><td>A deployment is removed</td><td>Yes</td><td>Yes</td><td>–</td><td>No copy, route or key is left</td></tr>
 <tr class="group"><td colspan="5">Router and scaler</td></tr>
-<tr><td>Traffic grows, falls, or passes the capacity</td><td>Yes</td><td>Yes</td><td>–</td><td>Copies follow within minutes. A sleeping copy takes the excess, if there is one. Else a queue forms, and new requests get 429 once it lasts longer than the accepted wait</td></tr>
+<tr><td>Traffic grows, falls, or passes the capacity</td><td>Yes</td><td>Yes</td><td>–</td><td>Copies follow within minutes. A sleeping copy takes the excess, if there is one. Else a queue forms, and a request that would wait longer than the accepted wait gets 429</td></tr>
 <tr><td>HTTPS with a certificate</td><td>Yes</td><td>–</td><td>–</td><td>The same routes answer</td></tr>
 <tr><td>A copy crashes or freezes</td><td>Yes</td><td>Yes</td><td>–</td><td>Another copy answers its waiting requests, and the server starts again</td></tr>
 <tr><td>A machine or a router fails and comes back</td><td>–</td><td>Yes</td><td>–</td><td>The other one takes over</td></tr>

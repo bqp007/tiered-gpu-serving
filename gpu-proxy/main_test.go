@@ -126,25 +126,33 @@ func TestARequestWithoutAnAnswerLeavesNothingInMemory(t *testing.T) {
 	runtime.KeepAlive(s)
 }
 
-func TestTheWaitInAFullCopyFollowsTheSpeedOfTheLastMinute(t *testing.T) {
+func TestTheWaitInAFullCopyFollowsTheAnswersOfTheLastMinute(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var queue backlog
-		var wait time.Duration
-		ended := 0
-		answer := func(perSecond int, during time.Duration) {
+		var wait, each time.Duration
+		ended, ranS := 0, 0
+		answer := func(perSecond, eachRan int, during time.Duration) {
 			for end := time.Now().Add(during); time.Now().Before(end); time.Sleep(time.Second) {
-				ended += perSecond
-				page := fmt.Sprintf("vllm:num_requests_waiting{} 20\nvllm:request_success_total{} %d\n", ended)
-				wait = queue.wait(page, 5*time.Second)
+				ended, ranS = ended+perSecond, ranS+perSecond*eachRan
+				wait, each = queue.look(fmt.Sprintf("vllm:num_requests_running{} 8\nvllm:num_requests_waiting{} 20\n"+
+					"vllm:request_inference_time_seconds_count{} %d\nvllm:request_inference_time_seconds_sum{} %d\n", ended, ranS))
 			}
 		}
-		answer(10, time.Hour)
-		if wait != 2*time.Second {
-			t.Errorf("20 requests wait and 10 end in a second: %v", wait)
+		answer(0, 0, time.Hour)
+		if wait != 0 {
+			t.Errorf("no answer has ended yet: %v", wait)
 		}
-		answer(1, 2*time.Minute)
+		answer(4, 2, time.Hour)
+		if wait != 5*time.Second || each != 250*time.Millisecond {
+			t.Errorf("20 wait, and 8 run for 2 s each: %v, and %v for each one more", wait, each)
+		}
+		answer(1, 8, 2*time.Minute)
 		if wait != 20*time.Second {
-			t.Errorf("20 requests wait and 1 ends in a second: %v", wait)
+			t.Errorf("20 wait, and 8 run for 8 s each: %v", wait)
+		}
+		answer(0, 0, 2*time.Minute)
+		if wait != 20*time.Second {
+			t.Errorf("no answer ended in the last minute, so those before it count: %v", wait)
 		}
 	})
 }

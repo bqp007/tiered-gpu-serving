@@ -403,16 +403,19 @@ def test_a_copy_with_the_gpu_to_itself_never_sleeps(own):
     assert group.names("own")[:4] == ["started", "request", "answer", "request"]  # the warm-up, then this one
 
 
-def test_a_full_copy_refuses_requests_at_once_only_when_its_queue_lasts(own, background):
-    group = own(accepted_wait_s=2)
+def test_a_full_copy_refuses_a_request_at_once_when_it_would_wait_longer_than_the_team_accepts(own, background):
+    group = own(accepted_wait_s=4)
     burst = [background(group.ask, "own", 0.5) for _ in range(8)]  # the last one waits for 1.5 s
     assert {request.result() for request in burst} == {200} and group.ready("", if_free=True)
-    held = [background(group.timed, "own", hold_s=0.5) for _ in range(40)]  # 10 s of work
-    time.sleep(4)
-    status, took = group.timed("own")
-    assert status == 429 and took < 0.2
-    assert group.ready("") and not group.ready("", if_free=True)  # the router asks another copy first
-    assert {request.result()[0] for request in held} == {200}  # what came before keeps its place
+    held, asks_another_first = [], False
+    for _ in range(50):  # 10 come in a second, and 4 end
+        held.append(background(group.timed, "own", hold_s=0.5))
+        time.sleep(0.1)
+        asks_another_first |= group.ready("") and not group.ready("", if_free=True)  # what the router sees
+    answers = [request.result() for request in held]
+    assert asks_another_first and {status for status, _ in answers} == {200, 429}
+    assert max(took for status, took in answers if status == 429) < 0.5
+    assert max(took for status, took in answers if status == 200) < 4 + 0.5 + 1  # its run, and a look each second
     group.wait(lambda: group.ask("own") == 200, 5)
 
 
