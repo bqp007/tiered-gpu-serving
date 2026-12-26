@@ -306,6 +306,9 @@ func (g *Group) settle() {
 			return m.state == off && m.retired || m.state != off && !m.paused()
 		}
 		err := g.outOfReach(m)
+		if err == nil && t.ifFree && m.state == sleeping {
+			err = errNotFree // another member takes its room
+		}
 		if err == nil {
 			if m.state != awake {
 				return false

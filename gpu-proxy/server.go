@@ -68,8 +68,8 @@ func launch(member MemberConfig) (*server, error) {
 		return nil, err
 	}
 	target := &url.URL{Scheme: "http", Host: "127.0.0.1:" + port}
-	// vLLM closes an idle connection after 5 s. We do it earlier, so that no request and no call meets a closed one.
-	transport := &http.Transport{MaxIdleConnsPerHost: 256, IdleConnTimeout: time.Second}
+	// vLLM closes a connection after an error, and one that is idle. So each request and each call has its own.
+	transport := &http.Transport{DisableKeepAlives: true}
 	s := &server{
 		id:     cmd.Process.Pid,
 		url:    target,
