@@ -1,10 +1,11 @@
 package main
 
-// Three failures that gpu-proxy/tests/test_tgs_gpu.py cannot see in the running program: two need an exact moment, some
-// microseconds long, the other shows only in the memory.
+// Four failures that gpu-proxy/tests/test_tgs_gpu.py cannot see in the running program: two need an exact moment, some
+// microseconds long, one shows only in the memory, and one after an hour.
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"weak"
 )
@@ -122,4 +124,27 @@ func TestARequestWithoutAnAnswerLeavesNothingInMemory(t *testing.T) {
 		}
 	}
 	runtime.KeepAlive(s)
+}
+
+func TestTheWaitInAFullCopyFollowsTheSpeedOfTheLastMinute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var queue backlog
+		var wait time.Duration
+		ended := 0
+		answer := func(perSecond int, during time.Duration) {
+			for end := time.Now().Add(during); time.Now().Before(end); time.Sleep(time.Second) {
+				ended += perSecond
+				page := fmt.Sprintf("vllm:num_requests_waiting{} 20\nvllm:request_success_total{} %d\n", ended)
+				wait = queue.wait(page, 5*time.Second)
+			}
+		}
+		answer(10, time.Hour)
+		if wait != 2*time.Second {
+			t.Errorf("20 requests wait and 10 end in a second: %v", wait)
+		}
+		answer(1, 2*time.Minute)
+		if wait != 20*time.Second {
+			t.Errorf("20 requests wait and 1 ends in a second: %v", wait)
+		}
+	})
 }
