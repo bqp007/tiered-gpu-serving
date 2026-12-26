@@ -14,9 +14,9 @@ In both cases it checks the key of each request, and passes it on only to the mo
 is `accepted_wait_s` in the deployment's record, 10 s when left out:
 
 - In a sleep group, it limits the wait for a turn on the GPU. A wake alone takes about a second.
-- In a copy with a GPU of its own, it limits the queue inside vLLM. When requests have waited there without a break for
-  the whole limit, and a new one would wait longer than it, the new one gets HTTP 429 at once. A short burst is never
-  refused.
+- In a copy with a GPU of its own, it limits the queue inside vLLM. A request that would wait there longer gets HTTP 429
+  at once. The wait follows from the requests before it, how many run at the same time, and how long the answers of the
+  last minute ran.
 
 ## Set up two sleep groups
 

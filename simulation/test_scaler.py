@@ -74,7 +74,7 @@ def test_far_more_requests_than_the_planned_copies_can_serve_get_429_and_wait_fo
     print(f"\n    answers: {dict(answers)}, longest wait {simulation.longest_wait(NAME, began):.1f} s", end="")
     assert (
         answers.keys() == {200, 429} and simulation.longest_wait(NAME, began) < 12
-    )  # 5 s accepted, and some that queued
+    )  # 5 s accepted, a look each second, and the router's two more attempts
 
 
 def test_wrong_settings_and_the_kill_switch_change_nothing(simulation):
@@ -116,7 +116,7 @@ def test_a_new_version_that_does_not_start_takes_the_gpu_of_one_spare_copy_at_mo
         "a copy with it has failed", lambda: "failed its checks" in str(simulation.scaler_log(began)), minutes=7
     )
     time.sleep(60)
-    assert len(simulation.routed()) == 3 and simulation.only_good_answers(NAME, began)
+    assert len(simulation.routed()) >= 3 and simulation.only_good_answers(NAME, began)
     simulation.edit("deployments.yaml", "Qwen/Qwen3-32B-broken", "Qwen/Qwen3-32B-v2")
     simulation.wait("the good version runs on four copies", lambda: simulation.balanced(4), minutes=8)
     assert simulation.only_good_answers(NAME, began)

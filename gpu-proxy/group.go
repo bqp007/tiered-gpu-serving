@@ -183,6 +183,9 @@ func (g *Group) Enter(ctx context.Context, m *Member, ifFree bool) (*turn, error
 		g.mu.Unlock()
 		return nil, errNoRoom
 	}
+	if m.server != nil {
+		m.server.wait += m.server.each // until vLLM counts it
+	}
 	g.queue = append(g.queue, t)
 	g.plan()
 	g.mu.Unlock()
@@ -489,17 +492,17 @@ func (g *Group) watch(m *Member, s *server) {
 		g.mu.Lock()
 		owesProgress := s.requests > 0 && (m.state == awake || m.state == leaving) || s.frozen.Err() != nil
 		if !owesProgress {
-			s.wait = 0
+			s.wait, s.each = 0, 0
 		}
 		g.mu.Unlock()
 		if !owesProgress {
-			queue, changed, tested = backlog{}, time.Now(), false
+			changed, tested = time.Now(), false
 		} else if now := s.metrics(ofEngine); now != "" {
 			if now != page {
 				page, changed, tested = now, time.Now(), false
 			}
 			g.mu.Lock()
-			s.wait = queue.wait(now, seconds(m.WaitS))
+			s.wait, s.each = queue.look(now)
 			g.mu.Unlock()
 		}
 		silent := time.Since(changed)
