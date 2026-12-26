@@ -20,7 +20,7 @@ def tgs(tmp_path, prometheus, monkeypatch):
 
 def test_each_command_works_on_the_example_settings(tgs, tmp_path, capsys):
     assert tgs("check") == 0
-    assert "4 machines, 4 deployments, 2 sleep groups: settings are valid" in capsys.readouterr().out
+    assert "note:" not in capsys.readouterr().out
     assert tgs("files") == 0
     assert (tmp_path / "out/machines/gpu-c.internal/sleep-groups/small-1/tgs-gpu.json").exists()
     assert tgs("report") == 0 and (tmp_path / "out/report/report.md").exists()
@@ -38,6 +38,19 @@ def test_what_reads_the_past_needs_a_number_of_days(tgs, tmp_path, capsys, comma
     company = tmp_path / "settings/company.yaml"
     company.write_text(company.read_text() + "\nplacement: {history_days: 0}\n")
     assert tgs(*command) == 1 and "--days" in capsys.readouterr().err
+
+
+def test_the_check_shows_what_the_settings_mean(tgs, tmp_path, capsys):
+    record = tmp_path / "settings/deployments.yaml"
+    right = "average_rps: 6\n    peak_to_average: 4\n    outage_accepted: false\n    accepted_wait_s: 2\n"
+    wrong = right.replace(": 4", ": 24").replace("_s: 2", "_s: 2000")  # the peak itself, and milliseconds
+    assert right in record.read_text()
+    record.write_text(record.read_text().replace(right, wrong))
+    assert tgs("check") == 0
+    output = capsys.readouterr().out
+    [line] = [line for line in output.splitlines() if line.startswith("chat-large")]
+    assert line.endswith(" 2000 s") and "up to 24, each 1 x H100-80GB" in line and " 144 " in line
+    assert "note: chat-large plans 24 copies, and the devices of tgs hold 8" in output
 
 
 def test_an_error_in_the_settings_is_one_line(tgs, tmp_path, capsys):

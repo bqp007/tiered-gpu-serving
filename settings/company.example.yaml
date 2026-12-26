@@ -3,19 +3,7 @@
 prometheus:
   url: http://prometheus.internal:9090
   # token_file: /etc/tiered-gpu-serving/prometheus-token  # where Prometheus asks for a bearer token
-  deployment_label: model_name  # the label that holds the deployment's name (vLLM: --served-model-name)
-  machine_label: Hostname       # labels of the DCGM exporter; its values are the machine names used here
-  gpu_label: gpu
-  queries:  # PromQL: change these when your exporters name things differently
-    requests_per_second: sum by (model_name) (rate(vllm:request_success_total[1m]))
-    requests_in_progress: sum by (model_name) (vllm:num_requests_running + vllm:num_requests_waiting)
-    # How long a request waits inside a copy before it runs: those that wait, divided by those that end per second.
-    wait_in_copy_s: >-
-      sum by (model_name) (avg_over_time(vllm:num_requests_waiting[1m]))
-      / sum by (model_name) (rate(vllm:request_success_total[1m]))
-    copies: count by (model_name) (vllm:num_requests_running)
-    gpu_utilization: avg by (Hostname, gpu) (DCGM_FI_DEV_GPU_UTIL) / 100
-    gpu_memory_used_gb: avg by (Hostname, gpu) (DCGM_FI_DEV_FB_USED) / 1024
+  # queries: only when your exporters use other names than vLLM and NVIDIA's DCGM exporter
 
 router:
   domain: models.internal  # clients call http://<deployment>.models.internal/v1/...

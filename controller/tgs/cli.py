@@ -22,7 +22,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--settings", type=Path, default=Path("settings"), help="folder of the settings files")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    checks = commands.add_parser("check", help="read the settings files and stop at the first error")
+    checks = commands.add_parser(
+        "check", help="read the settings files, stop at the first error, and show what they mean"
+    )
     checks.add_argument("--connections", action="store_true", help="also ask Prometheus, every machine and Traefik")
 
     reports = commands.add_parser("report", help="write the report")
@@ -57,11 +59,9 @@ def _run(args: argparse.Namespace) -> int:
     company = load_company(args.settings / "company.yaml")
     deployments = load_deployments(args.settings / "deployments.yaml", company)
     if args.command == "check":
-        counts = f"{len(company.machines)} machines, {len(deployments)} deployments, {len(company.sleep_groups)}"
-        print(f"{counts} sleep groups: settings are valid")
-        for name, d in deployments.items():
-            if d.tier == "sleep_group" and len(d.sleep_groups) == 1:
-                print(f"note: {name} has no second copy: after a failure it answers 503 until it has loaded from disk")
+        print("The settings are valid. Do they say what you mean?\n")
+        for line in check.summary(company, deployments):
+            print(line)
         problems = 0
         for what, problem in check.everything(company, deployments, Observer()) if args.connections else ():
             print(f"{'FAILED' if problem else 'ok':<6}  {what}{f': {problem}' if problem else ''}")

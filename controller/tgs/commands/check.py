@@ -1,21 +1,61 @@
-"""Can this machine reach everything that the settings name, and does what runs match them?"""
+"""What do the settings mean? Can this machine reach everything that they name, and does what runs match them?"""
 
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import UTC, datetime
 
 from ..connections import prometheus
 from ..connections.demand import Demand
 from ..connections.observer import MachineError, NotSure, Observer, traefik_state
 from ..connections.routes import can_answer, sleeping_services
+from ..decisions.copies import planned_copies
 from ..decisions.decide import plan_for
-from ..settings import Company, Deployment, managed
+from ..settings import Company, Deployment, ManagedDeployment, Placement, ScaledDeployment, Scaler, managed
 from .files import copy_compose_file, machine_settings, version
 
 Found = Iterator[tuple[str, str | None]]  # what was checked, and the problem, if any
+
+
+def summary(company: Company, deployments: dict[str, Deployment]) -> Iterator[str]:
+    """What follows from the settings: a wrong unit is a valid value, but a person sees that this cannot be meant."""
+    devices = Counter(kind for machine in company.machines.values() for kind in machine.devices.values())
+    yield "For tgs: " + ", ".join(f"{n} x {kind} ({company.memory_gb[kind]:g} GB)" for kind, n in devices.items())
+    rules = {"placement": (company.placement, Placement()), "scaler": (company.scaler, Scaler())}
+    for section, (chosen, default) in rules.items():
+        for name in (f.name for f in fields(default)):
+            if getattr(chosen, name) != getattr(default, name):
+                yield f"{section}.{name}: {getattr(chosen, name)}, default {getattr(default, name)}"
+    rows = [("deployment", "tier", "copies of its own", "sleeps on", "peak, requests/s", "longest wait")]
+    for d in deployments.values():
+        peak = d.average_rps and d.peak_to_average and f"{d.average_rps * d.peak_to_average:g}"
+        started = d.sleep_groups or isinstance(d, ManagedDeployment)
+        rows.append(
+            (d.name, d.tier or "-", _own_copies(d), ", ".join(d.sleep_groups) or "-", peak or "unknown")
+            + (f"{d.accepted_wait_s:g} s" if started else "-",)
+        )
+    widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
+    yield ""
+    for row in rows:
+        yield "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip()
+    yield ""
+    for d in managed(deployments).values():
+        copies = planned_copies(d) if isinstance(d, ScaledDeployment) else d.copies
+        if copies > company.places(d):
+            yield f"note: {d.name} plans {copies} copies, and the devices of tgs hold {company.places(d)}"
+    for d in deployments.values():
+        if d.tier == "sleep_group" and len(d.sleep_groups) == 1:
+            yield f"note: {d.name} has no second copy: after a failure it answers 503 until it has loaded from disk"
+
+
+def _own_copies(d: Deployment) -> str:
+    if not isinstance(d, ManagedDeployment):
+        return "-" if d.tier else "its team starts them"
+    count = f"up to {planned_copies(d)}" if isinstance(d, ScaledDeployment) else d.copies
+    return f"{count}, each {d.gpus_per_copy} x {d.device_kind}"
 
 
 def everything(company: Company, deployments: dict[str, Deployment], observer: Observer) -> Found:
