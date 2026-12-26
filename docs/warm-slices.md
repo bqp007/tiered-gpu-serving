@@ -8,7 +8,8 @@ They keep serving:
 
 1. In `company.yaml`, take the GPU out of `dedicated_gpus`. Run `tgs files`, and copy the changed folders.
 2. Run [`tgs apply`](../controller/README.md#change-the-tier-of-a-deployment) for each deployment on it. A new copy
-   starts on another GPU, then the old one stops. Without a free GPU, nothing changes.
+   starts on another GPU, then the old one stops. Without a free GPU, or a spare copy that can make room,
+   nothing changes.
 
 You do this once per GPU. A deployment that moves to a slice that exists stops nothing.
 

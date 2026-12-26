@@ -5,7 +5,7 @@
 # Its team gives three answers about the size:
 #   1. Our average traffic is `average_rps` requests per second.
 #   2. One copy on `gpu_type` (or on `slice`) is large enough for that average.
-#   3. Our peak is `peak_to_average` times the average. So many copies are planned, and never more of them run.
+#   3. Our peak is `peak_to_average` times the average. So many copies are planned, and more run only during an update.
 
 deployments:
   - name: search-rerank
@@ -33,7 +33,7 @@ deployments:
     engine: vllm
     gpu_type: A100-80GB
     tier: sleep_group
-    copies: auto                # new or too busy to share: it has GPUs of its own for as long as that lasts
+    copies: auto                # new or too busy to share: it has GPUs of its own, until it was quiet for 30 minutes
     sleep_groups: [small-2, small-1]
     awake_memory_gb: 16
     weights_gb: 8

@@ -10,7 +10,7 @@ from conftest import FOLDER, MACHINES, STATE
 MEMBERS = ("search-rerank", "chat-small", "docs-writer")
 GROUPS = {"gpu-c": "small-1", "gpu-d": "small-2"}
 ACCEPTED_WAIT_S = 5  # of each one, in settings/deployments.yaml
-ONE_GPU_REFUSES = 0.01  # at most: all three members then share one GPU, on which two fit
+ONE_GPU_REFUSES = 0.01  # at most: all three members then share one GPU, on which at most two fit
 SETTLE_S = 11  # the client's requests end, and Traefik's health checks come round
 
 

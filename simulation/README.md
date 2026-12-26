@@ -29,7 +29,7 @@ On Linux, run `sudo chown -R $USER simulation/state` first: Docker creates that 
 | `echo '{"chat-large": 10, "docs-large": 0.5}' > simulation/state/traffic.json` | `chat-large` gets them back, once `docs-large` has been quiet for three minutes |
 | `echo '{"chat-small": 0.3, "docs-writer": 0.3, "search-rerank": 0.3}' > simulation/state/traffic.json` | In the sleep groups, three models take turns on two GPUs |
 | In `simulation/state/settings/deployments.yaml`, set `tier: dedicated` for `chat-small`, then `docker compose -f simulation/compose.yaml exec scaler tgs apply chat-small` | It gets a GPU of its own while its requests go on |
-| `docker compose -f simulation/compose.yaml kill gpu-b`, later `up -d` | The copies on `gpu-a` answer. When the machine is back, all planned copies return |
+| `docker compose -f simulation/compose.yaml kill gpu-b`, later `up -d` | The copies on `gpu-a` answer. When the machine is back, each of its GPUs gets a planned copy again |
 | `docker compose -f simulation/compose.yaml kill gpu-c`, later `up -d` | `gpu-d` answers for all three models |
 | Set `mode: pause` in `simulation/state/settings/company.yaml` | The scaler stops acting, and everything keeps serving |
 

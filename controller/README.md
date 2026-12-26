@@ -21,8 +21,8 @@ The team of a deployment gives its plan with three answers:
 | How many times higher is your peak? | `peak_to_average` | 4 |
 
 The last answer, rounded up, is the number of **planned copies**: here 4. They all run from the first day, while there
-are GPUs for them. More never run. The traffic says how many of them are **needed**. The others are **spare**: they
-make room when another deployment needs their GPUs.
+are GPUs for them. More run only during an update. The traffic says how many of them are **needed**. The others are
+**spare**: they make room when another deployment needs their GPUs.
 
 These fields say who sets the number of copies:
 
@@ -33,7 +33,7 @@ These fields say who sets the number of copies:
 | `dedicated`, `warm_slice` | A number | Always so many copies |
 | `dedicated`, `warm_slice` | `auto` | All planned copies, except spare ones whose GPUs another deployment needs |
 | `sleep_group` | Left out, or a number for the other tiers | Only its sleeping copies |
-| `sleep_group` | `auto` | Its sleeping copies. For the first days, and while it is too busy to share, also copies of its own, up to the planned ones |
+| `sleep_group` | `auto` | Its sleeping copies. For the first days, and when it was lately too busy to share, also copies of its own, up to the planned ones |
 
 Set `copies` for each deployment that may change its tier, and `slice` if it may move to a warm slice. `tgs apply` needs
 `copies`, and `tgs files` then prepares the machines for these tiers.
@@ -62,7 +62,8 @@ it.
 ## Change the tier of a deployment
 
 1. In its record, change `tier`, and set the fields that the new tier needs. `tgs check` names a missing one.
-2. Run `tgs apply`. It shows the change, asks, and works step by step until what runs matches the record:
+2. Run `tgs apply`. It shows the change, asks, and works step by step until what runs matches the record, here with
+   `copies: 1`:
 
    ```
    $ docker compose -f controller/compose.yaml run --rm scaler apply chat-small
@@ -127,10 +128,10 @@ with `copies` in their record, and only on the devices in `dedicated_gpus` and `
 
 | When | What it does with `copies: auto` |
 | --- | --- |
-| A GPU is free, and not kept for the loss of a machine | Starts a planned copy that does not run, needed or spare |
+| A GPU is free | Starts a planned copy that does not run, needed or spare. For the loss of a machine, it keeps room: free GPUs, or those of spare copies |
 | The load is above 70%, or requests wait long inside the copies | Counts more of the planned copies as needed |
 | No GPU is free for a needed copy | Takes a spare copy of the least important deployment out of the route, stops it once its answers are complete, and starts the needed one there |
-| For 30 minutes, the other copies would have been enough with at most 60% load | Counts one copy less as needed. The number never goes below a floor that it computes from the past traffic |
+| For 30 minutes, fewer copies would have been enough with at most 60% load | Counts only these as needed. The number never goes below a floor that it computes from the past traffic |
 | The deployment is new: less than 7 days of traffic are known (`placement.history_days`, from 1 day) | Counts all planned copies as needed |
 | The tier is `sleep_group`, and for 30 minutes the deployment was quiet enough to share a GPU | Stops all copies with devices of their own. The sleeping copies answer |
 
@@ -145,9 +146,9 @@ tgs scaler replay    # the last 7 days; --days changes it
 
 The replay runs your own past traffic through the rules. It prints, per deployment, the copies held today and those
 that the traffic needs, and the minutes over capacity. It leaves out the first days, in which all planned copies are
-needed, and it counts requests per second only, because past waiting depends on the copies of that time. A new copy
-serves after `copy_start_s` of its record, 180 when left out. The replay takes all GPUs that you give to `tgs` as
-free, so subtract those of deployments with a fixed number of copies.
+needed, and past waiting, because that depends on the copies of that time. A new copy serves after `copy_start_s` of its
+record, 180 when left out. The replay takes all GPUs that you give to `tgs` as free, so subtract those of deployments
+with a fixed number of copies.
 
 ### Go live
 

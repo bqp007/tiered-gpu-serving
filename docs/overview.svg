@@ -35,7 +35,7 @@
   <rect x="697" y="332" width="108" height="42" rx="5" fill="#dbe9f9" stroke="#1f2328" stroke-width="1.4"/>
   <text x="751.0" y="358" text-anchor="middle" font-size="13">copy 2</text>
   <rect x="819" y="332" width="108" height="42" rx="5" fill="#fff" stroke="#1f2328" stroke-width="1.4" stroke-dasharray="6 4"/>
-  <text x="873.0" y="358" text-anchor="middle" font-size="13">at a peak</text>
+  <text x="873.0" y="358" text-anchor="middle" font-size="13">spare</text>
   <rect x="215" y="410" width="180" height="66" rx="5" fill="#f3f5f7" stroke="#1f2328" stroke-width="1.4"/>
   <text x="305.0" y="440" text-anchor="middle" font-size="15" font-weight="600">Scaler</text>
   <text x="305.0" y="458" text-anchor="middle" font-size="13" fill="#57606a">or, by hand, tgs apply</text>

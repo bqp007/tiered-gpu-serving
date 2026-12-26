@@ -17,7 +17,7 @@ type counts struct {
 	waits    [len(waitLimits)]int // requests that waited at most waitLimits[i] for an awake server
 	let      int                  // requests let in
 	waitedS  float64
-	refused  int // after the whole wait limit
+	refused  int // with 429: after the whole wait limit, or at once by a full copy
 	passedOn int // at once, for another copy to answer
 	wakes    int
 	pauses   int // of a busy member, for another one's turn
