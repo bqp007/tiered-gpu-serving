@@ -63,8 +63,9 @@ deployments:
     model: Qwen/Qwen3-Embedding-0.6B
     engine: vllm
     gpu_type: A100-80GB         # no tier: its team runs it, and the report measures it
+    prometheus_name: Qwen/Qwen3-Embedding-0.6B  # what Prometheus calls its server. Left out: `name`
     weights_gb: 1.2
-    gpu_memory_gb: 8.4          # that one copy holds, because its team starts it. Left out: the whole GPU
+    gpu_memory_gb: 8.4          # that one copy holds, because it shares its GPU today. Left out: the whole GPU
     average_rps: 60
     peak_to_average: 3
     may_share: true

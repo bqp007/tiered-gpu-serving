@@ -22,7 +22,8 @@ def world(company, deployments):
 @pytest.fixture
 def problems(company, deployments, world, prometheus, tmp_path):
     """Prometheus knows three of the four deployments, and asks for a token."""
-    prometheus.token, prometheus.deployments = "right", ("chat-large", "chat-small", "docs-search")
+    known = ("chat-large", "chat-small", deployments["docs-search"].prometheus_name)
+    prometheus.token, prometheus.deployments = "right", known
     file = tmp_path / "token"
 
     def run(token="right"):

@@ -220,7 +220,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <header class="band"><div class="w">
 <h1>Tiered GPU serving</h1>
 <p class="sub">Design for sharing product-serving GPUs. Each team plans its copies, and real traffic then decides how many of them stay.</p>
-<p class="meta">Updated 26 December 2026 · Settings, endpoints and commands: <a href="#reference">Reference</a> · Tests and results: <a href="#post">Engineering post</a> · <a href="https://github.com/bqp007/tiered-gpu-serving">Code</a></p>
+<p class="meta">Updated 27 December 2026 · Settings, endpoints and commands: <a href="#reference">Reference</a> · Tests and results: <a href="#post">Engineering post</a> · <a href="https://github.com/bqp007/tiered-gpu-serving">Code</a></p>
 <div class="box">
 <div class="c">
 <p class="hd"><strong>Problem</strong></p>
@@ -802,7 +802,8 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <tr><td><code>copies</code></td><td>Operators</td><td>Copies with a GPU or a slice of their own. A number: always so many, in tiers 1 and 2. <code>auto</code>: the planned copies, of which the scaler moves the spare ones (<a class="ref" href="#r-scaling">Section 5.3</a>). Left out: <code>tgs</code> starts none</td></tr>
 <tr><td><code>compose_file</code></td><td>Team</td><td>Its own compose file, in place of the one that <code>tgs</code> writes. Only for the tier <code>dedicated</code>, and without <code>tgs-gpu</code> in front (<a class="ref" href="#d-limits">Design, Section 8</a>)</td></tr>
 <tr><td><code>warm_up</code></td><td>Team</td><td>For each copy that <code>tgs</code> starts: <code>path</code> and <code>body</code> of one short request. Left out: one token of <code>/v1/completions</code>. An embedding model or a reranker needs its own, else it never gets ready</td></tr>
-<tr><td><code>gpu_memory_gb</code></td><td>Measured</td><td>For the report, and only for copies that the team starts itself: the GPU memory that one copy holds. Left out: the whole GPUs</td></tr>
+<tr><td><code>prometheus_name</code></td><td>Team</td><td>What Prometheus calls a server that the team starts itself: its value of <code>deployment_label</code> (<a class="ref" href="#r-company">Table 9</a>), such as <code>Qwen/Qwen3-4B</code>. Left out: <code>name</code>, as for each copy that <code>tgs</code> starts</td></tr>
+<tr><td><code>gpu_memory_gb</code></td><td>Measured</td><td>For the report, and only for copies that the team starts itself on a GPU with other servers: the memory that one copy holds. Left out: its whole GPUs</td></tr>
 <tr><td><code>weights_gb</code></td><td>Measured</td><td>Size of the weights. The report needs it to suggest a slice or a sleep group</td></tr>
 <tr class="group"><td colspan="3">For a sleep group</td></tr>
 <tr><td><code>sleep_groups</code></td><td>Operators</td><td>The group of the main copy, then the group of the second copy, on two machines</td></tr>
@@ -835,7 +836,7 @@ scaler: {mode: dry_run}</code></pre>
 <div class="scroll"><table class="stack">
 <caption>Table 9. Sections of <code>company.yaml</code>, with the defaults in brackets.</caption>
 <thead><tr><th>Section</th><th>Content</th></tr></thead><tbody>
-<tr><td><code>prometheus</code></td><td><code>url</code>, and <code>token_file</code> if it asks for a token. Only when your exporters use other names than vLLM and the NVIDIA DCGM exporter: <code>deployment_label</code> (<code>model_name</code>), <code>machine_label</code> (<code>Hostname</code>), <code>gpu_label</code> (<code>gpu</code>), and under <code>queries</code> those that differ:<br><code>requests_per_second</code>: <code>sum by (model_name) (rate(vllm:request_success_total[1m]))</code><br><code>requests_in_progress</code>: <code>sum by (model_name) (vllm:num_requests_running + vllm:num_requests_waiting)</code><br><code>wait_in_copy_s</code>: <code>sum by (model_name) (avg_over_time(vllm:num_requests_waiting[1m])) / sum by (model_name) (rate(vllm:request_success_total[1m]))</code><br><code>copies</code>: <code>count by (model_name) (vllm:num_requests_running)</code><br><code>gpu_utilization</code>, 0 to 1: <code>avg by (Hostname, gpu) (DCGM_FI_DEV_GPU_UTIL) / 100</code><br><code>gpu_memory_used_gb</code>: <code>avg by (Hostname, gpu) (DCGM_FI_DEV_FB_USED) / 1024</code></td></tr>
+<tr><td><code>prometheus</code></td><td><code>url</code>, and <code>token_file</code> if it asks for a token. Only when your exporters use other names than vLLM and the NVIDIA DCGM exporter, or <a href="https://github.com/bqp007/tiered-gpu-serving/blob/main/controller/README.md#the-report">two servers have the same name</a>: <code>deployment_label</code> (<code>model_name</code>), <code>machine_label</code> (<code>Hostname</code>), <code>gpu_label</code> (<code>gpu</code>), and under <code>queries</code> those that differ:<br><code>requests_per_second</code>: <code>sum by (model_name) (rate(vllm:request_success_total[1m]))</code><br><code>requests_in_progress</code>: <code>sum by (model_name) (vllm:num_requests_running + vllm:num_requests_waiting)</code><br><code>wait_in_copy_s</code>: <code>sum by (model_name) (avg_over_time(vllm:num_requests_waiting[1m])) / sum by (model_name) (rate(vllm:request_success_total[1m]))</code><br><code>copies</code>: <code>count by (model_name) (vllm:num_requests_running)</code><br><code>gpu_utilization</code>, 0 to 1: <code>avg by (Hostname, gpu) (DCGM_FI_DEV_GPU_UTIL) / 100</code><br><code>gpu_memory_used_gb</code>: <code>avg by (Hostname, gpu) (DCGM_FI_DEV_FB_USED) / 1024</code></td></tr>
 <tr><td><code>router</code></td><td><code>domain</code>, the two <code>instances</code> with <code>address</code> and <code>api_url</code>, <code>max_body_mb</code> (32)</td></tr>
 <tr><td><code>gpu_types</code></td><td>Any name, with <code>memory_gb</code>. For a card with MIG also its <code>slices</code></td></tr>
 <tr><td><code>machines</code></td><td><code>address</code>, <code>gpu_type</code>, <code>gpus</code>. Then the GPUs that <code>tgs</code> may use: <code>dedicated_gpus</code> and <code>warm_slices</code>. It never touches the others</td></tr>
@@ -1021,7 +1022,7 @@ scaler: {mode: dry_run}</code></pre>
 <header class="band"><div class="w">
 <h1>Sharing GPUs between models: tests and measurements</h1>
 <p class="sub">Several model servers take turns on one GPU, and each model has a second copy on another machine. This post gives the scope of our tests, and what real models did on real GPUs.</p>
-<p class="meta">Updated 26 December 2026 · The reasoning: <a href="#design">Design</a> · Endpoints and settings: <a href="#reference">Reference</a></p>
+<p class="meta">Updated 27 December 2026 · The reasoning: <a href="#design">Design</a> · Endpoints and settings: <a href="#reference">Reference</a></p>
 <div class="keys">
 <div><b>0.1 to 1.7&nbsp;s</b><p>From asleep to the first token, for models of 0.6 to 35 billion parameters, each alone on an A100. A cold start of the same models took 77 to 249&nbsp;s.</p></div>
 <div><b>0 of 3,133</b><p>requests were refused or failed with seven models up to 35B: under light and heavy traffic on two GPUs, and under light traffic on one GPU alone. The longest wait was 9.0&nbsp;s.</p></div>
@@ -1034,7 +1035,7 @@ scaler: {mode: dry_run}</code></pre>
 <h2>1. What we tested, and with what</h2>
 <p>A GPU test costs money, and a test without a GPU cannot show how vLLM behaves. We therefore test on three levels:</p>
 <ul>
-<li><strong>Programs:</strong> the real <code>tgs-gpu</code>, <code>tgs-machine</code> and Traefik on one computer, with a small stand-in for vLLM. 43 tests, 4 more inside <code>tgs-gpu</code>, and 309 fast tests of the rules and files.</li>
+<li><strong>Programs:</strong> the real <code>tgs-gpu</code>, <code>tgs-machine</code> and Traefik on one computer, with a small stand-in for vLLM. 43 tests, 4 more inside <code>tgs-gpu</code>, and 312 fast tests of the rules and files.</li>
 <li><strong>Simulation:</strong> the whole system in containers on one computer. Real: Docker compose, SSH, two Traefik instances with one shared address, Prometheus, Grafana, the scaler and two sleep groups. Simulated: vLLM and the GPUs. 30 scenarios.</li>
 <li><strong>Real GPU:</strong> vLLM 0.35.0 with open models on rented NVIDIA A100, H100 and A10 GPUs.</li>
 </ul>
@@ -1075,7 +1076,7 @@ scaler: {mode: dry_run}</code></pre>
 <tr><td>A GPU is broken, or someone else uses it</td><td>–</td><td>Yes</td><td>–</td><td>The scaler leaves it alone</td></tr>
 <tr><td>Wrong settings, dry run, kill switch</td><td>–</td><td>Yes</td><td>–</td><td>No action, and the log says why</td></tr>
 <tr class="group"><td colspan="5">Rules and generated files</td></tr>
-<tr><td>Placement, fit, floor, ceiling, headroom, report, router and compose files</td><td>Yes</td><td>–</td><td>–</td><td>309 fast tests, in seconds</td></tr>
+<tr><td>Placement, fit, floor, ceiling, headroom, report, router and compose files</td><td>Yes</td><td>–</td><td>–</td><td>312 fast tests, in seconds</td></tr>
 </tbody></table></div>
 <p><strong>Not covered:</strong></p>
 <ul>

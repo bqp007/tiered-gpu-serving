@@ -203,9 +203,10 @@ class Deployment:
     serving_flags: tuple[str, ...] = ()
     gpus_per_copy: int = 1
     weights_gb: float | None = None
-    gpu_memory_gb: float | None = None  # held by one copy that its team starts
+    gpu_memory_gb: float | None = None  # held by one copy that its team starts on a shared GPU
     average_rps: float | None = None  # the average traffic: one copy is large enough for it
     peak_to_average: float | None = None  # how many times the average the peak is: so many copies are planned
+    prometheus_name: str | None = None  # of a server that its team starts, when Prometheus does not call it `name`
     copy_start_s: float = 180.0  # from the start of a copy until it serves. Only the replay uses it
     may_share: bool = False  # a GPU with models of other teams, while it is mostly idle
     outage_accepted: bool | None = None
@@ -218,6 +219,11 @@ class Deployment:
     def device_kind(self) -> str:
         """As in Machine.devices."""
         return device_kind(self.gpu_type, self.slice if self.tier == "warm_slice" else None)
+
+    @property
+    def metrics_label(self) -> str:
+        """Its value of Prometheus.deployment_label."""
+        return self.prometheus_name or self.name
 
     def has_main_copy_in(self, group: str) -> bool:
         """The router asks its copy in this sleep group before any other."""
@@ -314,6 +320,7 @@ def load_deployments(path: Path, company: Company) -> dict[str, Deployment]:
     if not isinstance(entries, list):
         raise SettingsError(f"{path}: needs a list named deployments")
     records: dict[str, Deployment] = {}
+    names: dict[str, str] = {}  # by what Prometheus calls it
     for i, entry in enumerate(entries):
         name, copies = (entry.get("name"), entry.get("copies")) if isinstance(entry, dict) else (None, None)
         where = f"{path}: {name or f'deployments[{i}]'}"
@@ -321,6 +328,10 @@ def load_deployments(path: Path, company: Company) -> dict[str, Deployment]:
         record = _build(kind, entry, where)
         if record.name in records:
             raise SettingsError(f"{where}: listed twice")
+        if (other := names.setdefault(record.metrics_label, record.name)) != record.name:
+            raise SettingsError(
+                f"{where}: Prometheus calls {other} {record.metrics_label!r} too: see `prometheus_name`"
+            )
         _check_record(record, company, where)
         records[record.name] = record
     for group in company.sleep_groups:
@@ -370,6 +381,10 @@ def _check_record(d: Deployment, company: Company, where: str) -> None:
         if d.copies != "auto" and d.copies < (1 if d.outage_accepted else 2):
             raise SettingsError(f"{where}: `copies` must be at least 1, and 2 when no outage is accepted")
     if d.sleep_groups or isinstance(d, ManagedDeployment):
+        if d.prometheus_name:
+            raise SettingsError(
+                f"{where}: remove prometheus_name: Prometheus calls a copy that `tgs` starts by its `name`"
+            )
         if "--disable-log-stats" in d.serving_flags:
             raise SettingsError(f"{where}: must not use --disable-log-stats: its metrics show that it works")
         if any(flag.split("=")[0] == "--api-key" for flag in d.serving_flags):

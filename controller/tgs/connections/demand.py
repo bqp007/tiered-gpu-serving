@@ -3,7 +3,7 @@ here, so that they agree."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 
 from ..decisions.copies import Need, Past, measured_floor, need_of, recent_minutes
@@ -12,7 +12,7 @@ from ..settings import Company, Deployment, ManagedDeployment, ScaledDeployment,
 from . import prometheus
 
 PAST_EVERY = timedelta(days=1)
-ReadTraffic = Callable[[Company, Iterable[str], datetime, datetime], dict[str, Traffic]]
+ReadTraffic = Callable[[Company, Mapping[str, Deployment], datetime, datetime], dict[str, Traffic]]
 
 
 class Demand:
