@@ -22,7 +22,8 @@ def no_outage_accepted(simulation, first_settings):
 
 @pytest.fixture(autouse=True)
 def four_copies(simulation, quiet_start):
-    simulation.wait("four copies serve", lambda: simulation.balanced(4), minutes=15)
+    """And requests reach them: Traefik takes 2 s to load the first route of a deployment."""
+    simulation.wait("four copies serve", lambda: simulation.balanced(4) and simulation.ask(NAME) == 200, minutes=15)
 
 
 def kill(simulation, place: str) -> None:

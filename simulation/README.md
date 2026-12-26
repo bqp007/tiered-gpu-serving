@@ -48,7 +48,8 @@ pytest -s -p no:cacheprovider --rootdir simulation simulation/test_failures.py  
 ```
 
 On GitHub, they run at the same time and without your computer: under Actions, choose `simulation`, then `Run
-workflow`. Each file gets a simulation of its own there.
+workflow`. Each file gets a simulation of its own there. To run only what a change touches, name one file or one
+scenario, such as `test_failures.py::test_a_crashed_copy_is_replaced`.
 
 The scenarios run at the real pace of the scaler and its waits, so they take long. Each scenario changes the
 simulation as an operator or a fault would, and checks what users get. Start them on a fresh simulation. Each file
