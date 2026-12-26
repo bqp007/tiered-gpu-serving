@@ -197,7 +197,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 #design #live svg{min-width:0}#live .no{font-variant-numeric:tabular-nums}#live figcaption{margin-top:16px}
 #live .off{opacity:.38}
 #live .hot{stroke:var(--em);stroke-width:3.5}
-#live .dot circle{stroke:currentColor;stroke-width:1.2}#live .under{fill:var(--bg)}#live .requests.off{opacity:1}#live .off .dot{opacity:.38}#live .down>:not(.no){opacity:.35}#live [data-scaler].hot{stroke:var(--ink)}
+#live .dot circle{stroke:currentColor;stroke-width:1.2}#live .under{fill:var(--bg)}#live .requests.off{opacity:1}#live .off .dot{opacity:.38}#live .down>:not(.no){opacity:.35}#live .scaler.hot{stroke:var(--ink)}
 #live [data-part=tier2] .bx{stroke:var(--em)}
 #live .f1b{fill:color-mix(in srgb,var(--t1) 45%,var(--bg))}#live .f2b{fill:color-mix(in srgb,var(--em) 45%,var(--bg))}
 #live input{appearance:none;display:block;width:100%;height:32px;margin:6px 0 4px;cursor:pointer;background:var(--steps),linear-gradient(var(--em),var(--em)) 0/calc(var(--p)*100%) 5px no-repeat,linear-gradient(var(--rule),var(--rule)) 0/100% 5px no-repeat}
@@ -1202,158 +1202,544 @@ const links=[...document.querySelectorAll('nav.toc a')],marks=links.map(a=>docum
 const mark=()=>{let last=-1;marks.forEach((m,i)=>{if(m.offsetParent&&m.getBoundingClientRect().top<140)last=i});links.forEach((a,i)=>a.toggleAttribute('aria-current',i===last))};
 addEventListener('scroll',mark,{passive:true});addEventListener('hashchange',mark);mark();
 }</script>
-<script>{ // Figure 3 of the design. The picture depends only on the time t, so the bar can go to any point.
-const fig=document.getElementById('live'),svg=fig.querySelector('svg'),bar=fig.querySelector('input'),says=[...fig.querySelectorAll('.say p')];
-const starts=[0];for(const p of says)starts.push(starts.at(-1)+Number(p.dataset.s)); // of each step, in seconds
-const end=starts.at(-1),toRead=1.5,at=(step,s)=>starts[step-1]+toRead+s; // s seconds after the reader had time to look
-const last=(list,t)=>list.findLast(e=>e[0]<=t)||list[0];
+<script>{
+// Figure 3 of the design: requests, copies and models in the three tiers.
+// The picture depends only on the time t, so the bar can go to any point.
+const figure = document.getElementById('live');
+const svg = figure.querySelector('svg');
+const bar = figure.querySelector('input');
+const stepTexts = [...figure.querySelectorAll('.say p')];
+const sum = numbers => numbers.reduce((total, number) => total + number, 0);
 
-// Tiers 1 and 2. How many of its four planned copies each deployment needs, and each copy with its place, start and end.
-const deployments={X:{tier:1,fill:'f1',needs:[[-9,2],[at(4,1.6),3],[at(4,3.4),4]]},Y:{tier:1,fill:'f1b',needs:[[-9,2],[at(3,.8),3],[at(3,2.8),4],[at(4,.8),2]]},
-  B:{tier:2,fill:'f2',needs:[[-9,2],[at(5,4.5),3],[at(5,6.5),4]]},C:{tier:2,fill:'f2b',needs:[[-9,2]]}},planned=[0,1,2,3],toLoad=1.4,toLeave=1;
-const owned=[['X',0,-9,999],['X',1,-9,999],['X',2,-9,at(3,4.6)],['X',3,-9,at(3,2.6)],['Y',4,-9,999],['Y',5,-9,999],
-  ['Y',3,at(3,2.8),at(4,3.2)],['Y',2,at(3,4.8),at(4,5.2)],['X',3,at(4,3.4),999],['X',2,at(4,5.4),999],
-  ['B',0,-9,999],['B',3,-9,999],['C',1,-9,999],['C',4,-9,999],['C',2,-9,at(5,8.3)],['C',5,-9,at(5,6.3)],['B',5,at(5,6.5),999],['B',2,at(5,8.5),999]];
+// ---------- What happens, in seconds ----------
 
-// Tier 3. Each copy with its places in time: 0 and 1 are the two on the GPU, -1 is system RAM.
-const lost=[at(8,.6),at(9,-1)],loaded=at(9,2.2),quiet=[at(9,3.2),at(9,6)]; // machine 1 is away and loads; no request for a second copy on machine 2
-const copies={
-  1:{E:[[-9,0],[lost[1]-.8,-1],[loaded,0]],F:[[-9,1],[lost[1]-.8,-1],[loaded,1]],G:[[-9,-1]],H:[[-9,-1]],I:[[-9,-1]]},
-  2:{G:[[-9,0],[at(7,2.2),-1]],H:[[-9,1],[at(8,5.2),-1],[at(9,7),1]],I:[[-9,-1],[at(7,3.1),0]],E:[[-9,-1],[at(8,6.1),1],[at(9,6.1),-1]],F:[[-9,-1]]}};
-const mains={1:['E','F'],2:['G','H','I']};
+const starts = [0]; // of each step, and the end of the last one
+for (const stepText of stepTexts) starts.push(starts.at(-1) + Number(stepText.dataset.s));
+const end = starts.at(-1);
+const toRead = 1.5;
+const at = (step, seconds) => starts[step - 1] + toRead + seconds; // after the reader had time to look
+const always = -Infinity, never = Infinity;
+const valueAt = (changes, time) => changes.findLast(([from]) => from <= time)[1]; // of a list of [from, value]
 
-// Requests for tier 3, few and at irregular times: when, for which model, the machines that are asked, and when its copy is awake.
-// One reaches the first machine after 1.6 s, and the second one after 3.7 s (see trip). Only then may a model sleep for it.
-const requests=[[2.1,'G',[2]],[7.4,'E',[1]],[13.2,'F',[1]],[22.5,'H',[2]],[26.1,'E',[1]],[36.7,'G',[2]],[45.2,'F',[1]],[52.6,'H',[2]],
-  [at(6,.5),'E',[1]],[at(6,3),'H',[2]],[at(7,.5),'I',[2],at(7,4)],[at(8,1.4),'E',[1,2],at(8,7)],[at(9,-.9),'E',[2]],[at(9,8),'E',[1]]]
-  .map(([from,name,machines,awake])=>({from,name,machines,awake,tier:3,fill:'f3'}));
-// Requests for tiers 1 and 2: a random stream, the same at every visit. A deployment that needs more copies gets more of them.
-const soonest=1.4,latest=3.2; // seconds until such a request reaches its copy, on any screen
-let seed=7;const random=()=>(seed=seed*48271%2147483647)/2147483647;
-for(let from=-3;from<end;){
-  const perSecond=Object.entries(deployments).map(([name,d])=>[name,(d.tier===1?.5:.15)*last(d.needs,from+soonest)[1]]),all=perSecond.reduce((sum,[,n])=>sum+n,0);
-  let pick=random()*all;const[name]=perSecond.find(([,n])=>(pick-=n)<0),{tier,fill}=deployments[name];
-  const ready=owned.filter(([n,,start,stop])=>n===name&&start+toLoad<=from+soonest&&stop-toLeave>from+latest);
-  if(!requests.some(r=>r.tier===3&&Math.abs(r.from-from)<.1))requests.push( // none on top of one for tier 3
-    {from,name,tier,fill,place:ready[Math.floor(random()*ready.length)][1]});
-  from+=(.7+.6*random())/all}
+// Tiers 1 and 2: how many of its planned copies each deployment needs, as [from, copies].
+const planned = 4;
+const deployments = {
+  X: {tier: 1, fill: 'f1', needs: [[always, 2], [at(4, 1.6), 3], [at(4, 3.4), 4]]},
+  Y: {tier: 1, fill: 'f1b', needs: [[always, 2], [at(3, .8), 3], [at(3, 2.8), 4], [at(4, .8), 2]]},
+  B: {tier: 2, fill: 'f2', needs: [[always, 2], [at(5, 4.5), 3], [at(5, 6.5), 4]]},
+  C: {tier: 2, fill: 'f2b', needs: [[always, 2]]},
+};
 
-// Where things are, for a wide and for a small screen. The small one opens either tiers 1 and 2, or tier 3; the others are bars.
-const wide={box:'0 0 1000 510',from:[500,6],router:[445,231,110,56],trunk:{1:409,2:409,3:591},tiers:{1:[15,1],2:[15,300],3:[641,1]},open:[1,2,3],heights:{1:217,2:208,3:507},
-    pad:14,entry:358,machines:[45,295],scaler:[59,238]};
-const narrow={box:'0 0 380 564',from:[306,22],router:[1,2,110,40],trunk:{1:13,2:13,3:13},pad:5,entry:-5};
-const narrow12={...narrow,tiers:{1:[30,49],2:[30,325],3:[30,535]},open:[1,2],heights:{1:210,2:204},scaler:[74,272]};
-const narrow3={...narrow,tiers:{1:[30,49],2:[30,83],3:[30,119]},open:[3],heights:{3:444},machines:[41,247]};
-const small=matchMedia('(max-width:760px)');
-let L,trips,t=0;const part=k=>svg.querySelector(k),write=(el,s)=>{if(el.textContent!==s)el.textContent=s};
-const W=58,H=46,slotX=i=>22+i*64,ramX=i=>15+i*64,gpuY=44,ramY=130,gpuMid=67,busY=110,panelY=122; // inside a machine, and inside a frame of tier 1 or 2
-const placeOf={1:i=>[1+i*57.6,125,54,58],2:i=>[3+i%3*55+Math.floor(i/3)*176,125,52,50]}; // by tier, of a copy: x, y, width, height
-const middleOf=(tier,i)=>{const[x,,w]=placeOf[tier](i);return L.tiers[tier][0]+x+w/2};
-const doorY=m=>L.tiers[3][1]+L.machines[m-1]+gpuMid;
-const hub=()=>[L.router[0]+L.router[2]/2,L.router[1]+L.router[3]/2],way=(tier,x,y)=>[hub(),[L.trunk[tier],hub()[1]],[L.trunk[tier],y],[x,y]]; // from the router
+// Their copies: the deployment, the GPU or slice, the start and the stop.
+// The needed copies of a deployment are the first ones of this list that run.
+const toLoad = 1.4, toLeave = 1;
+const copies = [
+  ['X', 0, always, never], ['X', 1, always, never], ['X', 2, always, at(3, 4.6)], ['X', 3, always, at(3, 2.6)],
+  ['Y', 4, always, never], ['Y', 5, always, never],
+  ['Y', 3, at(3, 2.8), at(4, 3.2)], ['Y', 2, at(3, 4.8), at(4, 5.2)],
+  ['X', 3, at(4, 3.4), never], ['X', 2, at(4, 5.4), never],
+  ['B', 0, always, never], ['B', 3, always, never],
+  ['C', 1, always, never], ['C', 4, always, never], ['C', 2, always, at(5, 8.3)], ['C', 5, always, at(5, 6.3)],
+  ['B', 5, at(5, 6.5), never], ['B', 2, at(5, 8.5), never],
+].map(([name, place, start, stop]) => ({name, place, start, stop}));
 
-const text=(x,y,s,c='',a='')=>`<text x="${x}" y="${y}" class="${c}" ${a}>${s}</text>`,mid='text-anchor="middle"';
-const rect=(x,y,w,h,c,a='')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" class="${c}" ${a}/>`;
-const line=(points,arrow='marker-end="url(#ml)"')=>`<polyline class="ln" points="${points.join(' ')}" ${arrow}/>`;
-const heading=(tier,x,y)=>{const[title,about,aboutX]={1:['Tier 1 · Dedicated','busy models on whole GPUs',144],2:['Tier 2 · Warm slice','small models on MIG slices',156],
-  3:['Tier 3 · Sleep groups','often idle models take turns',172]}[tier];return text(x,y,title,'b')+text(x+aboutX,y,about,'s')};
+// Tier 3: where each member of the two sleep groups is, as [from, place].
+// Places 0 and 1 are on the GPU, where a model is awake. An asleep model is in system RAM.
+const asleep = -1;
+const toMove = .8, toAnswer = 1.8;
+const lost = {from: at(8, .6), until: at(9, -1)}; // machine 1
+const loaded = at(9, 2.2); // machine 1 again
+const quiet = {from: at(9, 3.2), until: at(9, 6)}; // no request for a second copy on machine 2
+const mainCopies = {1: ['E', 'F'], 2: ['G', 'H', 'I']};
+const members = {
+  1: {
+    E: [[always, 0], [lost.until - toMove, asleep], [loaded, 0]],
+    F: [[always, 1], [lost.until - toMove, asleep], [loaded, 1]],
+    G: [[always, asleep]],
+    H: [[always, asleep]],
+    I: [[always, asleep]],
+  },
+  2: {
+    G: [[always, 0], [at(7, 2.2), asleep]],
+    H: [[always, 1], [at(8, 5.2), asleep], [at(9, 7), 1]],
+    I: [[always, asleep], [at(7, 3.1), 0]],
+    E: [[always, asleep], [at(8, 6.1), 1], [at(9, 6.1), asleep]],
+    F: [[always, asleep]],
+  },
+};
 
-function frameOf(tier){ // a tier under the requests: its frame, the lines from the router, and what its deployments need
-  const[x,y]=L.tiers[tier];if(!L.open.includes(tier))return line(way(tier,x-L.pad-2,y+14));
-  const frame=rect(x-L.pad,y,344+2*L.pad,L.heights[tier],'fr')+heading(tier,x,y+27);
-  if(tier===3)return frame+line(way(3,x-2,doorY(1)))+line(way(3,x-2,doorY(2)));
-  const places=[0,1,2,3,4,5].map(i=>middleOf(tier,i)),bus=y+busY;
-  return frame+line(way(tier,L.entry>0?places[0]:places[5],bus),'')+places.map(px=>line([[px,bus],[px,y+panelY]])).join('')
-    +Object.entries(deployments).filter(([,d])=>d.tier===tier).map(([name,d],i)=>text(x,y+58+i*28,name,'b')+text(x+20,y+58+i*28,'','',`data-need="${name}"`)
-      +planned.map(k=>[x+246+k*26,y+43+i*28,20,20]).map((box,k)=>rect(...box,'bx')+rect(...box,d.fill,`data-pip="${name}${k}"`)).join('')).join('')}
-function boxesOf(tier){ // a tier above the requests: its GPUs with their copies, or a bar
-  const[x,y]=L.tiers[tier];if(!L.open.includes(tier))return rect(x-L.pad,y,344+2*L.pad,28,'pn')+heading(tier,x,y+19);
-  if(tier===3)return machine(1)+machine(2);
-  const panels=tier===1?[1,2,3,4,5,6].map((gpu,i)=>[i*57.6,56,82,'GPU '+gpu]):[7,8].map((gpu,i)=>[i*176,168,76,`GPU ${gpu}, three MIG slices`]);
-  return `<g transform="translate(${x} ${y})">${panels.map(([px,w,h,name])=>rect(px,panelY,w,h,'pn')+text(px+w/2,panelY+h-6,name,'sm',mid)).join('')}
-  ${owned.map(([name,place],i)=>{const d=deployments[name],[px,py,w,h]=placeOf[tier](place);
-    return d.tier!==tier?'':`<g data-o="${i}" transform="translate(${px} ${py})">${rect(0,0,w,h,'bx')}${rect(0,0,w,h,d.fill+' fill')}${text(w/2,h/2-3,name,'b n',mid)}${text(w/2,h/2+14,'','sm st',mid)}</g>`}).join('')}</g>`}
-function machine(m){
-  return `<g data-m="${m}" transform="translate(${L.tiers[3][0]} ${L.tiers[3][1]+L.machines[m-1]})">${rect(0,0,344,188,'pn')}${text(14,24,'Machine '+m,'b')}${text(102,24,'main copies: '+mains[m].join(', '),'s')}
-  ${rect(14,36,138,62,'bx')}${text(164,62,'GPU','b')}${text(164,80,'room for two awake models','s')}${text(15,122,'System RAM: models that are asleep','s')}
-  ${Object.keys(copies[m]).map(c=>`<g data-c="${m}${c}">${rect(0,0,W,H,'zz')}${rect(0,0,W,H,'f3 aw')}${text(W/2,20,mains[m].includes(c)?c:c+' 2nd','b n',mid)}${text(W/2,37,'','sm st',mid)}</g>`).join('')}
-  ${text(330,62,'','b no','text-anchor="end"')}</g>`}
-function scaler(){
-  const[x,y]=L.scaler,middle=x+128;
-  return line([[middle,y],[middle,L.tiers[1][1]+L.heights[1]+2]])+line([[middle,y+40],[middle,L.tiers[2][1]-2]])
-    +rect(x,y,256,40,'bx','data-scaler')+text(middle,y+17,'Scaler','b',mid)+text(middle,y+33,'starts and stops copies, in minutes','s',mid)}
+// The requests for tier 3, few and at irregular times: the start, the model, the machines that are asked,
+// and when the model is awake, if it has to wake first. A request reaches the first machine after 1.6 s
+// and the second one after 3.7 s (see tripOf). Only then may another model sleep for it.
+const requestsForTier3 = [
+  [2.1, 'G', [2]], [7.4, 'E', [1]], [13.2, 'F', [1]], [22.5, 'H', [2]],
+  [26.1, 'E', [1]], [36.7, 'G', [2]], [45.2, 'F', [1]], [52.6, 'H', [2]],
+  [at(6, .5), 'E', [1]], [at(6, 3), 'H', [2]],
+  [at(7, .5), 'I', [2], at(7, 4)],
+  [at(8, 1.4), 'E', [1, 2], at(8, 7)],
+  [at(9, -.9), 'E', [2]], [at(9, 8), 'E', [1]],
+].map(([start, name, machines, awakeFrom = always]) => ({tier: 3, fill: 'f3', start, name, machines, awakeFrom}));
 
-function draw(){ // the requests move above the frames and lines, and under the router
-  const[x,y,w,h]=L.router,inTiers=(each,c='')=>[1,2,3].map(tier=>`<g data-part="tier${tier}" class="${c}">${each(tier)}</g>`).join('');
-  svg.setAttribute('viewBox',L.box);
-  svg.innerHTML=`<defs><marker id="ml" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs>
-  ${L===wide?line([L.from,[hub()[0],y-2]])+text(518,18,'requests','s'):line([L.from,[x+w+2,hub()[1]]])+text(L.from[0]+13,27,'requests','s')}
-  ${inTiers(frameOf)}
-  ${L===wide?[[1,424,150,'most'],[2,424,360,'some'],[3,576,360,'few','text-anchor="end"']].map(([tier,lx,ly,s,a])=>`<g data-part="tier${tier}">${text(lx,ly,s,'b',a)}${text(lx,ly+17,'requests','s',a)}</g>`).join(''):''}
-  ${inTiers(tier=>requests.map((r,i)=>r.tier===tier?`<g data-q="${i}"><circle class="under" r="11"/><g class="on dot"><circle class="${r.fill}" r="11"/>${text(0,5,r.name,'b n',mid)}</g></g>`:'').join(''),'requests')}
-  ${rect(x,y,w,h,'bx')}${text(x+w/2,y+h/2-1,'Traefik','b',mid)}${text(x+w/2,y+h/2+15,'router','s',mid)}
-  ${inTiers(boxesOf)}${L.scaler?`<g data-part="scaler">${scaler()}</g>`:''}`;
-  trips=requests.map((r,i)=>({...trip(r),el:part(`[data-q="${i}"]`)}))}
+// The requests for tiers 1 and 2: a random stream, the same at every visit.
+// A deployment that needs more copies gets more requests.
+function requestsForTiers1And2() {
+  const perSecond = {1: .5, 2: .15}; // by tier, for each needed copy
+  const soonest = 1.4, latest = 3.2; // seconds until a request reaches its copy, on any screen (see tripOf)
+  let seed = 7;
+  const random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+  const requests = [];
+  for (let start = -3; start < end;) { // some are on their way at the time 0
+    const rates = Object.entries(deployments).map(
+      ([name, {tier, needs}]) => [name, perSecond[tier] * valueAt(needs, start + soonest)]);
+    const total = sum(rates.map(([, rate]) => rate));
+    let rest = random() * total;
+    const [name] = rates.find(([, rate]) => (rest -= rate) < 0);
+    const hidesAnother = requestsForTier3.some(other => Math.abs(other.start - start) < .1);
+    if (!hidesAnother) {
+      const ready = copies.filter(copy => copy.name === name
+        && copy.start + toLoad <= start + soonest && copy.stop - toLeave > start + latest);
+      const {place} = ready[Math.floor(random() * ready.length)];
+      const {tier, fill} = deployments[name];
+      requests.push({tier, fill, start, name, place});
+    }
+    start += (.7 + .6 * random()) / total;
+  }
+  return requests;
+}
+const requests = [...requestsForTier3, ...requestsForTiers1And2()];
 
-const ease=f=>f<=0?0:f>=1?1:f*f*(3-2*f),mix=(a,b,f)=>a+(b-a)*f,lengths=points=>points.slice(1).map((p,i)=>Math.hypot(p[0]-points[i][0],p[1]-points[i][1]));
-function along(points,f){ // the point after the part f of the way
-  const d=lengths(points);let rest=Math.min(1,Math.max(0,f))*d.reduce((a,b)=>a+b,0),i=0;
-  while(i<d.length-1&&rest>d[i])rest-=d[i++];
-  const k=d[i]?rest/d[i]:0;return[mix(points[i][0],points[i+1][0],k),mix(points[i][1],points[i+1][1],k)]}
-function trip(r){ // the legs of a request, each [from, to, points], and when its copy has it
-  const legs=[],go=(from,points,seconds=lengths(points).reduce((a,b)=>a+b,0)/330)=>{legs.push([from,from+seconds,points]);return from+seconds};
-  let s=go(r.from,[L.from,hub()],.7);const[x,y]=L.tiers[r.tier];
-  if(!L.open.includes(r.tier))s=go(s,way(r.tier,L.trunk[r.tier],y+14));
-  else if(r.tier<3){const px=middleOf(r.tier,r.place),bus=y+busY;s=go(s,[...way(r.tier,x+L.entry,bus),[px,bus],[px,bus+4]])}
-  else{
-    const door=m=>way(3,x-14,doorY(m));
-    for(const m of r.machines.slice(0,-1)){go(s,door(m),.9);go(s+1.3,door(m).reverse(),.7);s+=2.1} // no answer
-    const m=r.machines.at(-1);s=Math.max(go(s,door(m),.9),r.awake||0)}
-  return{...r,legs,arrives:s}}
+// ---------- Where things are ----------
 
-function render(){
-  const step=Math.min(says.length-1,starts.findLastIndex(s=>s<=t)),about=says[step].dataset.about.split(' ');
-  const layout=!small.matches?wide:about.includes('tier1')||about.includes('tier2')?narrow12:narrow3;if(layout!==L){L=layout;draw()}
-  says.forEach((p,i)=>p.classList.toggle('on',i===step));
-  bar.value=t;bar.style.setProperty('--p',t/end);bar.setAttribute('aria-valuetext',says[step].querySelector('strong').textContent);
-  for(const g of svg.querySelectorAll('[data-part]'))g.classList.toggle('off',!about.includes(g.dataset.part));
-  for(const{legs,arrives,el}of trips){
-    const shown=t>=legs[0][0]&&t<arrives;el.style.display=shown?'':'none';if(!shown)continue;el.style.opacity=Math.min(1,(arrives-t)/.15);
-    const[from,to,points]=legs.findLast(l=>l[0]<=t);el.setAttribute('transform',`translate(${along(points,(t-from)/(to-from))})`)}
-  for(const g of svg.querySelectorAll('[data-m]')){
-    const m=Number(g.dataset.m),down=m===1&&t>=lost[0]&&t<lost[1],loads=m===1&&t>=lost[1]&&t<loaded;
-    g.classList.toggle('down',down);
-    write(g.querySelector('.no'),down?'no answer':m===2&&t>=quiet[0]&&t<quiet[1]?`E 2nd idle: ${Math.round((t-quiet[0])/(quiet[1]-quiet[0])*15)} s`:'');
-    Object.entries(copies[m]).forEach(([c,places],i)=>{
-      const now=last(places,t),before=places[places.indexOf(now)-1]||now,f=ease((t-now[0])/.8),el=part(`[data-c="${m}${c}"]`);
-      const x=p=>p<0?ramX(i):slotX(p),y=p=>p<0?ramY:gpuY,gpu=p=>p<0?0:1;
-      el.setAttribute('transform',`translate(${mix(x(before[1]),x(now[1]),f)} ${mix(y(before[1]),y(now[1]),f)})`);
-      const awake=down||loads?0:mix(gpu(before[1]),gpu(now[1]),f),answers=trips.some(r=>r.tier===3&&r.machines.at(-1)===m&&r.name===c&&t>=r.arrives&&t<r.arrives+1.8);
-      el.querySelector('.aw').style.opacity=awake;el.querySelector('.zz').style.strokeOpacity=1-awake;el.classList.toggle('on',awake>.5);
-      write(el.querySelector('.st'),down?'':loads?'loads':f<1?(now[1]<0?'sleeps':'wakes'):now[1]<0?'asleep':answers?'answers':'awake');
-      el.querySelector('.aw').classList.toggle('hot',answers)})}
-  const running={};let busy=false;
-  for(const el of svg.querySelectorAll('[data-need]')){const name=el.dataset.need,n=last(deployments[name].needs,t)[1];write(el,`needs ${n} of 4 planned copies`);for(const k of planned)part(`[data-pip="${name}${k}"]`).style.opacity=k<n?1:0}
-  for(const el of svg.querySelectorAll('[data-o]')){
-    const[name,,start,stop]=owned[el.dataset.o],here=t>=start&&t<stop;el.style.display=here?'':'none';if(!here)continue;
-    const loads=t<start+toLoad,leaves=t>stop-toLeave,needed=(running[name]=(running[name]||0)+1)<=last(deployments[name].needs,t)[1]&&!loads;busy||=loads||leaves;
-    el.style.opacity=Math.min(1,(t-start)/.4,(stop-t)/.4);el.querySelector('.fill').style.opacity=needed?1:loads?.15:0;el.classList.toggle('on',needed);
-    write(el.querySelector('.st'),loads?'loads':leaves?'leaves':needed?'needed':'spare')}
-  part('[data-scaler]')?.classList.toggle('hot',busy)}
+// A small screen opens either tiers 1 and 2, or tier 3. A tier that is not open is a bar.
+const wide = {
+  box: '0 0 1000 510',
+  entry: {from: [500, 6], to: [500, 229], label: [518, 18]}, // of the requests
+  router: {x: 445, y: 231, width: 110, height: 56},
+  trunk: {1: 409, 2: 409, 3: 591}, // x of the line that leads to a tier
+  shares: [ // of the requests, beside the lines
+    {tier: 1, x: 424, y: 150, share: 'most', anchor: 'start'},
+    {tier: 2, x: 424, y: 360, share: 'some', anchor: 'start'},
+    {tier: 3, x: 576, y: 360, share: 'few', anchor: 'end'},
+  ],
+  padding: 14,
+  tiers: {
+    1: {x: 15, y: 1, height: 217, open: true},
+    2: {x: 15, y: 300, height: 208, open: true},
+    3: {x: 641, y: 1, height: 507, open: true},
+  },
+  scaler: {x: 59, y: 238},
+  machines: {1: 45, 2: 295}, // y inside tier 3
+};
+const narrow = {
+  box: '0 0 380 564',
+  entry: {from: [306, 22], to: [113, 22], label: [319, 27]},
+  router: {x: 1, y: 2, width: 110, height: 40},
+  trunk: {1: 13, 2: 13, 3: 13},
+  shares: [],
+  padding: 5,
+};
+const narrowTiers1And2 = {
+  ...narrow,
+  tiers: {
+    1: {x: 30, y: 49, height: 210, open: true},
+    2: {x: 30, y: 325, height: 204, open: true},
+    3: {x: 30, y: 535, height: 28, open: false},
+  },
+  scaler: {x: 74, y: 272},
+};
+const narrowTier3 = {
+  ...narrow,
+  tiers: {
+    1: {x: 30, y: 49, height: 28, open: false},
+    2: {x: 30, y: 83, height: 28, open: false},
+    3: {x: 30, y: 119, height: 444, open: true},
+  },
+  machines: {1: 41, 2: 247},
+};
+const smallScreen = matchMedia('(max-width:760px)');
+
+let t = 0;
+let layout, trips; // set by draw
+
+const tierWidth = 344;
+const barMiddle = 14; // y inside a tier that is a bar
+const busY = 110, gpusY = 122; // inside tiers 1 and 2: the line that leads to the copies, and the GPUs
+const gpuPitch = 57.6, slicePitch = 55, slicedGpuPitch = 176;
+const copyArea = { // by tier, inside the tier
+  1: place => ({x: 1 + place * gpuPitch, y: 125, width: 54, height: 58}),
+  2: place => ({
+    x: 3 + Math.floor(place / 3) * slicedGpuPitch + place % 3 * slicePitch, y: 125, width: 52, height: 50,
+  }),
+};
+const memberSize = {width: 58, height: 46}; // inside a machine
+const memberSpot = (place, i) => place === asleep ? [15 + i * 64, 130] : [22 + place * 64, 44];
+const doorY = machine => layout.tiers[3].y + layout.machines[machine] + 67; // the middle of its GPU
+
+function copyMiddle(tier, place) {
+  const {x, width} = copyArea[tier](place);
+  return layout.tiers[tier].x + x + width / 2;
+}
+function routerMiddle() {
+  const {x, y, width, height} = layout.router;
+  return [x + width / 2, y + height / 2];
+}
+function wayTo(tier, x, y) { // from the router
+  const [routerX, routerY] = routerMiddle();
+  const trunk = layout.trunk[tier];
+  return [[routerX, routerY], [trunk, routerY], [trunk, y], [x, y]];
+}
+
+// ---------- Drawing ----------
+
+// Short class names: n is a name, st a state, no the note of a machine, aw the awake look of a member,
+// and zz its asleep look.
+const text = (x, y, content, classes = '', anchor = 'start') =>
+  `<text x="${x}" y="${y}" class="${classes}" text-anchor="${anchor}">${content}</text>`;
+const rect = (x, y, width, height, classes) =>
+  `<rect x="${x}" y="${y}" width="${width}" height="${height}" class="${classes}"/>`;
+const line = points => `<polyline class="ln" points="${points.join(' ')}"/>`;
+const arrow = points => `<polyline class="ln" points="${points.join(' ')}" marker-end="url(#ml)"/>`;
+const arrowHead = `<defs><marker id="ml" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7"
+  orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs>`;
+
+const headings = { // the title, what it is for, and the x of the latter
+  1: ['Tier 1 · Dedicated', 'busy models on whole GPUs', 144],
+  2: ['Tier 2 · Warm slice', 'small models on MIG slices', 156],
+  3: ['Tier 3 · Sleep groups', 'often idle models take turns', 172],
+};
+function heading(tier, x, y) {
+  const [title, about, aboutX] = headings[tier];
+  return text(x, y, title, 'b') + text(x + aboutX, y, about, 's');
+}
+
+function draw() { // the requests move above the lines and under the boxes
+  const {x, y, width, height} = layout.router;
+  const middle = x + width / 2;
+  const inTiers = (drawTier, classes = '') => [1, 2, 3]
+    .map(tier => `<g data-part="tier${tier}" class="${classes}">${drawTier(tier)}</g>`).join('');
+  svg.setAttribute('viewBox', layout.box);
+  svg.innerHTML = arrowHead
+    + arrow([layout.entry.from, layout.entry.to]) + text(...layout.entry.label, 'requests', 's')
+    + inTiers(frameWithLines)
+    + layout.shares.map(shareOfRequests).join('')
+    + inTiers(requestDots, 'requests')
+    + rect(x, y, width, height, 'bx')
+    + text(middle, y + height / 2 - 1, 'Traefik', 'b', 'middle')
+    + text(middle, y + height / 2 + 15, 'router', 's', 'middle')
+    + inTiers(boxes)
+    + (layout.tiers[1].open ? scaler() : '');
+  trips = requests.map((request, i) => ({...tripOf(request), dot: svg.querySelector(`[data-request="${i}"]`)}));
+}
+
+function shareOfRequests({tier, x, y, share, anchor}) {
+  return `<g data-part="tier${tier}">
+    ${text(x, y, share, 'b', anchor)}${text(x, y + 17, 'requests', 's', anchor)}
+  </g>`;
+}
+
+function requestDots(tier) {
+  return requests.map((request, i) => request.tier !== tier ? '' : `<g data-request="${i}">
+    <circle class="under" r="11"/>
+    <g class="on dot"><circle class="${request.fill}" r="11"/>${text(0, 5, request.name, 'b n', 'middle')}</g>
+  </g>`).join('');
+}
+
+function frameWithLines(tier) {
+  const {x, y, height, open} = layout.tiers[tier];
+  const {padding} = layout;
+  if (!open) return arrow(wayTo(tier, x - padding - 2, y + barMiddle));
+  return rect(x - padding, y, tierWidth + 2 * padding, height, 'fr') + heading(tier, x, y + 27)
+    + (tier === 3 ? linesToMachines() : linesToCopies(tier) + rowsOfNeeds(tier));
+}
+
+function linesToMachines() {
+  return [1, 2].map(machine => arrow(wayTo(3, layout.tiers[3].x - 2, doorY(machine)))).join('');
+}
+
+function linesToCopies(tier) {
+  const {x, y} = layout.tiers[tier];
+  const middles = [0, 1, 2, 3, 4, 5].map(place => copyMiddle(tier, place));
+  const farthest = layout.trunk[tier] > x ? middles[0] : middles[5];
+  return line(wayTo(tier, farthest, y + busY))
+    + middles.map(middle => arrow([[middle, y + busY], [middle, y + gpusY]])).join('');
+}
+
+function rowsOfNeeds(tier) { // for each deployment: its name, a sentence, and a square for each planned copy
+  const {x, y} = layout.tiers[tier];
+  const names = Object.keys(deployments).filter(name => deployments[name].tier === tier);
+  return names.map((name, row) => {
+    const rowY = y + 58 + row * 28;
+    const square = i => [x + 246 + i * 26, rowY - 15, 20, 20];
+    const squares = Array.from({length: planned}, (_, i) =>
+      rect(...square(i), 'bx') + rect(...square(i), `${deployments[name].fill} square`));
+    return `<g data-needs="${name}">
+      ${text(x, rowY, name, 'b')}${text(x + 20, rowY, '', 'sentence')}${squares.join('')}
+    </g>`;
+  }).join('');
+}
+
+function boxes(tier) {
+  const {x, y, height, open} = layout.tiers[tier];
+  const {padding} = layout;
+  if (!open) return rect(x - padding, y, tierWidth + 2 * padding, height, 'pn') + heading(tier, x, y + 19);
+  if (tier === 3) return machineBox(1) + machineBox(2);
+  return `<g transform="translate(${x} ${y})">${tier === 1 ? wholeGpus() : slicedGpus()}${copyBoxes(tier)}</g>`;
+}
+
+const gpu = (x, width, height, label) =>
+  rect(x, gpusY, width, height, 'pn') + text(x + width / 2, gpusY + height - 6, label, 'sm', 'middle');
+const wholeGpus = () => [1, 2, 3, 4, 5, 6].map(
+  (number, i) => gpu(i * gpuPitch, 56, 82, `GPU ${number}`)).join('');
+const slicedGpus = () => [7, 8].map(
+  (number, i) => gpu(i * slicedGpuPitch, 168, 76, `GPU ${number}, three MIG slices`)).join('');
+
+function copyBoxes(tier) {
+  return copies.map((copy, i) => {
+    const deployment = deployments[copy.name];
+    if (deployment.tier !== tier) return '';
+    const {x, y, width, height} = copyArea[tier](copy.place);
+    return `<g data-copy-index="${i}" transform="translate(${x} ${y})">
+      ${rect(0, 0, width, height, 'bx')}${rect(0, 0, width, height, `${deployment.fill} fill`)}
+      ${text(width / 2, height / 2 - 3, copy.name, 'b n', 'middle')}
+      ${text(width / 2, height / 2 + 14, '', 'sm st', 'middle')}
+    </g>`;
+  }).join('');
+}
+
+function machineBox(machine) {
+  const {x, y} = layout.tiers[3];
+  const {width, height} = memberSize;
+  const memberBoxes = Object.keys(members[machine]).map(name => {
+    const label = mainCopies[machine].includes(name) ? name : `${name} 2nd`;
+    return `<g data-member="${name}">
+      ${rect(0, 0, width, height, 'zz')}${rect(0, 0, width, height, 'f3 aw')}
+      ${text(width / 2, 20, label, 'b n', 'middle')}${text(width / 2, 37, '', 'sm st', 'middle')}
+    </g>`;
+  });
+  return `<g data-machine="${machine}" transform="translate(${x} ${y + layout.machines[machine]})">
+    ${rect(0, 0, tierWidth, 188, 'pn')}
+    ${text(14, 24, `Machine ${machine}`, 'b')}
+    ${text(102, 24, `main copies: ${mainCopies[machine].join(', ')}`, 's')}
+    ${rect(14, 36, 138, 62, 'bx')}${text(164, 62, 'GPU', 'b')}${text(164, 80, 'room for two awake models', 's')}
+    ${text(15, 122, 'System RAM: models that are asleep', 's')}
+    ${memberBoxes.join('')}
+    ${text(330, 62, '', 'b no', 'end')}
+  </g>`;
+}
+
+function scaler() {
+  const {x, y} = layout.scaler;
+  const middle = x + 128;
+  const belowTier1 = layout.tiers[1].y + layout.tiers[1].height + 2;
+  const aboveTier2 = layout.tiers[2].y - 2;
+  return `<g data-part="scaler">
+    ${arrow([[middle, y], [middle, belowTier1]])}${arrow([[middle, y + 40], [middle, aboveTier2]])}
+    ${rect(x, y, 256, 40, 'bx scaler')}
+    ${text(middle, y + 17, 'Scaler', 'b', 'middle')}
+    ${text(middle, y + 33, 'starts and stops copies, in minutes', 's', 'middle')}
+  </g>`;
+}
+
+// ---------- The trip of a request ----------
+
+const mix = (a, b, part) => a + (b - a) * part;
+const mixPoints = ([x1, y1], [x2, y2], part) => [mix(x1, x2, part), mix(y1, y2, part)];
+const lengthsOf = points => points.slice(1).map(([x, y], i) => Math.hypot(x - points[i][0], y - points[i][1]));
+
+function pointAlong(points, part) {
+  const lengths = lengthsOf(points);
+  let rest = Math.min(1, part) * sum(lengths);
+  let i = 0;
+  while (i < lengths.length - 1 && rest > lengths[i]) rest -= lengths[i++];
+  return mixPoints(points[i], points[i + 1], rest / lengths[i]);
+}
+
+function tripOf(request) { // its legs, and when its copy has it
+  const speed = 330;
+  const {tier, start, place, machines, awakeFrom} = request;
+  const {y, open} = layout.tiers[tier];
+  const legs = [];
+  const addLeg = (from, points, seconds = sum(lengthsOf(points)) / speed) => {
+    legs.push({from, to: from + seconds, points});
+    return from + seconds;
+  };
+
+  const atRouter = addLeg(start, [layout.entry.from, routerMiddle()], .7);
+  if (!open) { // it ends on the line, beside the bar
+    const way = wayTo(tier, layout.tiers[tier].x, y + barMiddle).slice(0, -1);
+    return {...request, legs, arrives: addLeg(atRouter, way)};
+  }
+  if (tier < 3) {
+    const middle = copyMiddle(tier, place);
+    const way = [...wayTo(tier, middle, y + busY), [middle, y + busY + 4]];
+    return {...request, legs, arrives: addLeg(atRouter, way)};
+  }
+  const wayToMachine = machine => wayTo(3, layout.tiers[3].x - 14, doorY(machine));
+  let leaves = atRouter;
+  for (const machine of machines.slice(0, -1)) { // it does not answer, so the request comes back
+    const gaveUp = addLeg(leaves, wayToMachine(machine), .9) + .4;
+    leaves = addLeg(gaveUp, wayToMachine(machine).reverse(), .7) + .1;
+  }
+  const atMachine = addLeg(leaves, wayToMachine(machines.at(-1)), .9);
+  return {...request, legs, arrives: Math.max(atMachine, awakeFrom)};
+}
+
+// ---------- The picture at the time t ----------
+
+const ease = part => part >= 1 ? 1 : part * part * (3 - 2 * part);
+const write = (element, content) => { if (element.textContent !== content) element.textContent = content; };
+
+function render() {
+  const step = stepTexts.findLastIndex((_, i) => starts[i] <= t);
+  const about = stepTexts[step].dataset.about.split(' ');
+  const forSmallScreen = about.includes('tier1') || about.includes('tier2') ? narrowTiers1And2 : narrowTier3;
+  const wanted = smallScreen.matches ? forSmallScreen : wide;
+  if (wanted !== layout) {
+    layout = wanted;
+    draw();
+  }
+  stepTexts.forEach((stepText, i) => stepText.classList.toggle('on', i === step));
+  bar.value = t;
+  bar.style.setProperty('--p', t / end);
+  bar.setAttribute('aria-valuetext', stepTexts[step].querySelector('strong').textContent);
+  for (const part of svg.querySelectorAll('[data-part]')) {
+    part.classList.toggle('off', !about.includes(part.dataset.part));
+  }
+  trips.forEach(renderRequest);
+  if (layout.tiers[1].open) {
+    svg.querySelectorAll('[data-needs]').forEach(renderNeeds);
+    svg.querySelectorAll('[data-copy-index]').forEach(renderCopy);
+    const busy = copies.some(copy => runs(copy) && ['loads', 'leaves'].includes(stateOf(copy)));
+    svg.querySelector('.scaler').classList.toggle('hot', busy);
+  }
+  if (layout.tiers[3].open) svg.querySelectorAll('[data-machine]').forEach(renderMachine);
+}
+
+function renderRequest({start, legs, arrives, dot}) {
+  const moves = start <= t && t < arrives;
+  dot.style.display = moves ? '' : 'none';
+  if (!moves) return;
+  const {from, to, points} = legs.findLast(leg => leg.from <= t);
+  dot.setAttribute('transform', `translate(${pointAlong(points, (t - from) / (to - from))})`);
+  dot.style.opacity = Math.min(1, (arrives - t) / .15);
+}
+
+function renderNeeds(row) {
+  const needed = valueAt(deployments[row.dataset.needs].needs, t);
+  write(row.querySelector('.sentence'), `needs ${needed} of ${planned} planned copies`);
+  row.querySelectorAll('.square').forEach((square, i) => { square.style.opacity = i < needed ? 1 : 0; });
+}
+
+const runs = copy => copy.start <= t && t < copy.stop;
+function stateOf(copy) {
+  if (t < copy.start + toLoad) return 'loads';
+  if (t > copy.stop - toLeave) return 'leaves';
+  const running = copies.filter(other => other.name === copy.name && runs(other));
+  return running.indexOf(copy) < valueAt(deployments[copy.name].needs, t) ? 'needed' : 'spare';
+}
+function renderCopy(box) {
+  const copy = copies[box.dataset.copyIndex];
+  box.style.display = runs(copy) ? '' : 'none';
+  if (!runs(copy)) return;
+  const state = stateOf(copy);
+  box.style.opacity = Math.min(1, (t - copy.start) / .4, (copy.stop - t) / .4);
+  box.classList.toggle('on', state === 'needed');
+  box.querySelector('.fill').style.opacity = {needed: 1, loads: .15, leaves: 0, spare: 0}[state];
+  write(box.querySelector('.st'), state);
+}
+
+function stateOfMachine(machine) {
+  if (machine === 2 || t < lost.from || t >= loaded) return 'runs';
+  return t < lost.until ? 'lost' : 'loads';
+}
+function renderMachine(box) {
+  const machine = Number(box.dataset.machine);
+  const state = stateOfMachine(machine);
+  const idle = machine === 2 && quiet.from <= t && t < quiet.until;
+  const idleSeconds = Math.round((t - quiet.from) / (quiet.until - quiet.from) * 15); // of 15 in real use
+  box.classList.toggle('down', state === 'lost');
+  write(box.querySelector('.no'), state === 'lost' ? 'no answer' : idle ? `E 2nd idle: ${idleSeconds} s` : '');
+  box.querySelectorAll('[data-member]').forEach((member, i) => renderMember(member, i, machine, state));
+}
+
+function renderMember(box, i, machine, machineState) {
+  const name = box.dataset.member;
+  const changes = members[machine][name];
+  const last = changes.findLastIndex(([from]) => from <= t);
+  const [since, place] = changes[last];
+  const [, placeBefore] = changes[Math.max(0, last - 1)];
+  const moved = ease((t - since) / toMove);
+  const onGpu = mix(placeBefore === asleep ? 0 : 1, place === asleep ? 0 : 1, moved);
+  const awake = machineState === 'runs' ? onGpu : 0;
+  const answers = trips.some(trip => trip.tier === 3 && trip.name === name && trip.machines.at(-1) === machine
+    && trip.arrives <= t && t < trip.arrives + toAnswer);
+  const state = () => {
+    if (machineState === 'lost') return '';
+    if (machineState === 'loads') return 'loads';
+    if (moved < 1) return place === asleep ? 'sleeps' : 'wakes';
+    if (place === asleep) return 'asleep';
+    return answers ? 'answers' : 'awake';
+  };
+  const spot = mixPoints(memberSpot(placeBefore, i), memberSpot(place, i), moved);
+  box.setAttribute('transform', `translate(${spot})`);
+  box.classList.toggle('on', awake > .5);
+  box.querySelector('.zz').style.strokeOpacity = 1 - awake;
+  box.querySelector('.aw').style.opacity = awake;
+  box.querySelector('.aw').classList.toggle('hot', answers);
+  write(box.querySelector('.st'), state());
+}
+
+// ---------- Playing ----------
 
 // It plays while the figure is on the screen, unless the reader paused it or asked for less motion.
-const button=fig.querySelector('[data-do=play]'),still=matchMedia('(prefers-reduced-motion:reduce)').matches;
-let plays=!still,seen=false,next,before;
-function frame(now){t=(t+Math.min(.1,(now-(before??now))/1000))%end;before=now;render();next=requestAnimationFrame(frame)}
-function play(on){plays=on;button.textContent=on?'Pause':'Play';cancelAnimationFrame(next);before=undefined;if(on&&seen)next=requestAnimationFrame(frame)}
-function go(to){t=to;render()}
-bar.max=end-.25;bar.style.setProperty('--steps',starts.slice(1,-1).map(s=>`linear-gradient(var(--bg),var(--bg)) ${s/end*100}%/3px 5px no-repeat`));
-bar.addEventListener('input',()=>{play(false);go(Number(bar.value))});
-button.addEventListener('click',()=>play(!plays));
-fig.querySelector('[data-do=restart]').addEventListener('click',()=>{go(0);play(true)});
-for(const a of document.querySelectorAll('a[data-step]'))a.addEventListener('click',()=>{const n=Number(a.dataset.step);go(still?starts[n]-.1:starts[n-1]);play(!still)});
-new IntersectionObserver(([e])=>{seen=e.isIntersecting;play(plays)},{threshold:.5}).observe(fig.querySelector('.say')); // the sentence is below the picture
-small.addEventListener('change',render);
+const playButton = figure.querySelector('[data-do=play]');
+const lessMotion = matchMedia('(prefers-reduced-motion:reduce)').matches;
+let plays = !lessMotion;
+let onScreen = false;
+let nextFrame = 0;
+let lastFrameTime = 0;
+
+function frame(now) {
+  t = (t + Math.min(.1, (now - lastFrameTime) / 1000)) % end; // a pause counts as 0.1 s at most
+  lastFrameTime = now;
+  render();
+  nextFrame = requestAnimationFrame(frame);
+}
+function play(on) {
+  plays = on;
+  playButton.textContent = on ? 'Pause' : 'Play';
+  cancelAnimationFrame(nextFrame);
+  if (on && onScreen) nextFrame = requestAnimationFrame(frame);
+}
+function show(time) {
+  t = time;
+  render();
+}
+
+bar.max = end - Number(bar.step);
+bar.style.setProperty('--steps', starts.slice(1, -1)
+  .map(start => `linear-gradient(var(--bg),var(--bg)) ${start / end * 100}%/3px 5px no-repeat`).join());
+bar.addEventListener('input', () => {
+  play(false);
+  show(Number(bar.value));
+});
+playButton.addEventListener('click', () => play(!plays));
+figure.querySelector('[data-do=restart]').addEventListener('click', () => {
+  show(0);
+  play(true);
+});
+for (const link of document.querySelectorAll('a[data-step]')) {
+  link.addEventListener('click', () => {
+    const step = Number(link.dataset.step);
+    show(lessMotion ? starts[step] - .1 : starts[step - 1]); // without motion: how the step ends
+    play(!lessMotion);
+  });
+}
+new IntersectionObserver(([entry]) => {
+  onScreen = entry.isIntersecting;
+  play(plays);
+}, {threshold: .5}).observe(figure.querySelector('.say')); // the step text is below the picture
+smallScreen.addEventListener('change', render);
 render();
 }</script>
 </body>
