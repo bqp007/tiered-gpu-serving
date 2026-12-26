@@ -93,7 +93,7 @@ def test_with_copies_auto_a_copy_goes_only_when_the_deployment_is_quiet_enough_t
     chat.has_a_copy()
     chat.metrics.busy["chat-small"] = 31
     chat.run()
-    assert chat.requests == [] and "1 on A100-80GB, while it is new or too busy to share" in chat.said[0]
+    assert chat.requests == [] and "1 on A100-80GB, while it is new or was lately too busy to share" in chat.said[0]
     chat.metrics.busy["chat-small"] = 0
     chat.run()
     assert chat.requests[-1] == "stop chat-small 4"

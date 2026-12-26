@@ -22,7 +22,7 @@ class Metrics:
         self.past_rps = 6.0
         self.new = False  # half of the history is missing
         self.rps = {"chat-large": 6.0, "chat-small": 1.0}  # now
-        self.busy = {"chat-small": 0}  # of the last 31 minutes, those with a request; None: all are unknown
+        self.busy = {"chat-small": 0}  # of the last 31 minutes, the first ones, with a request; None: all are unknown
         self.days_asked = []
         self.asked_until = None  # for the recent minutes
 
@@ -36,11 +36,11 @@ class Metrics:
             return {name: Traffic(new + [self.past_rps] * 60, [0.0] * 60, [0.0] * 60) for name in names}
         self.asked_until = end
         minutes = {name: self.busy.get(name, 31) for name in names if name in self.rps}
-        nothing = [math.nan] * 31
+        nothing = [math.nan] * 61
         return {
             name: Traffic(nothing, nothing, nothing)
             if busy is None
-            else Traffic([self.rps[name]] * 31, [1.0] * busy + [0.0] * (31 - busy), nothing)
+            else Traffic([self.rps[name]] * 61, [0.0] * 30 + [1.0] * busy + [0.0] * (31 - busy), nothing)
             for name, busy in minutes.items()
         }
 

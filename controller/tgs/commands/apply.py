@@ -170,7 +170,7 @@ def _overview(d: Deployment, fleet: Fleet, plan: Plan) -> str:
     if plan.wanted[d.name]:
         after = f"{plan.wanted[d.name]} on {d.device_kind}"
         if d.tier == "sleep_group":
-            after += ", while it is new or too busy to share"
+            after += ", while it is new or was lately too busy to share"
     return (
         f"{d.name}, tier {d.tier}\n"
         f"  copies of its own now:   {'; '.join(copies) or 'none'}\n"

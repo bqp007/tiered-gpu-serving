@@ -53,12 +53,18 @@ class Need:
         return f"{', '.join(causes)}, at least {max(self.floor, self.at_least)}, at most {self.ceiling}, needs {needed}"
 
 
+def recent_minutes(rule: Scaler) -> int:
+    """A copy leaves when it was not needed in any of the last `remove_after_minutes`. For a deployment that may share a
+    GPU, the first of these minutes looks back as far again."""
+    return 2 * rule.remove_after_minutes
+
+
 def need_of(company: Company, d: ManagedDeployment, past: Past = Past(), recent: Traffic | None = None) -> Need:
-    """A fixed number stays. With `auto`, the traffic of the `recent` minutes says how many of the planned copies are
+    """A fixed number stays. With `auto`, the traffic of the `recent_minutes` says how many of the planned copies are
     needed. Without these minutes, all that run are.
 
-    The planned copies of a new deployment are all needed. After that, one that may share a GPU has copies of its own
-    only while it is too busy to share.
+    The planned copies of a new deployment are all needed. After that, one that may share a GPU gets copies of its own
+    when it is too busy to share, and keeps them until it was quiet enough for `remove_after_minutes`.
     """
     if d.copies != "auto":
         count = 0 if d.tier == "sleep_group" else d.copies
@@ -72,13 +78,16 @@ def need_of(company: Company, d: ManagedDeployment, past: Past = Past(), recent:
         return replace(need, at_least=ceiling, cause="new, so all planned copies are needed")
     if recent is None:
         return need
+    now, window = len(recent.rps) - 1, company.scaler.remove_after_minutes
     if asleep:
-        too_busy = too_busy_to_share(recent, company.placement.idle_share)
-        if too_busy is None:
-            return need
-        if not too_busy:
+        share = company.placement.idle_share
+        too_busy = [too_busy_to_share(recent.until(minute, window), share) for minute in range(now - window, now + 1)]
+        if all(answer is False for answer in too_busy):
             return Need(0, 0, cause="quiet enough to share a GPU")
+        if not too_busy[-1]:
+            return replace(need, cause="not quiet for long enough to share a GPU")
         need = replace(need, at_least=1, cause="too busy to share a GPU")
+    recent = recent.until(now, window)
     demands = recent.demands(d.average_rps)
     latest = [v for v in demands[-LATEST_MINUTES:] if not math.isnan(v)]
     waited = [wait > long_wait_s(company, d) for wait in recent.wait_s]

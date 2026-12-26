@@ -515,7 +515,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <li><strong>Spare copies:</strong> the other planned ones. More than the planned copies never run.</li>
 <li><strong>When GPUs are short,</strong> spare copies make room for needed ones: first those of the least important deployment, then those with the fewest requests. A needed copy never stops for another deployment. Free GPUs go by priority, to needed copies first.</li>
 <li><strong>When all copies are full,</strong> requests go to the deployment's sleeping copy, if it has one. Without one, they wait inside the copies. A request that would wait longer than the accepted wait gets HTTP 429 at once.</li>
-<li><strong>A model that may share</strong> has copies of its own only while it is too busy to share: it had requests in more than half of the last 30 minutes. After that, its sleeping copies answer again.</li>
+<li><strong>A model that may share</strong> gets copies of its own when it is too busy to share: it had requests in more than half of the last 30 minutes. When that was not so for 30 minutes, its sleeping copies answer again.</li>
 <li><strong>Headroom:</strong> when any one machine is lost, its floor copies find GPUs on the others: free ones, or those of spare copies. This holds for the deployments that accept no outage, or for all (<code>headroom_scope</code>). Traffic comes first: at a peak that needs the spare copies too, the headroom shrinks until the traffic falls.</li>
 <li><strong>Safety:</strong> it starts in dry run, has a kill switch, starts or stops at most four copies a minute, and lets no copy make room while metrics are missing.</li>
 </ul>
@@ -935,7 +935,7 @@ scaler: {mode: dry_run}</code></pre>
 <tr><td>Floor</td><td>The largest of: 1 copy; 2 on two machines when no outage is accepted; lowest hourly RPS ÷ (0.7 × <code>average_rps</code>). Never above the ceiling. Computed each day from the last <code>history_days</code>, and when the record or this rule changes</td></tr>
 <tr><td>Ceiling</td><td>The planned copies: <code>peak_to_average</code>, rounded up. At least 2 when no outage is accepted</td></tr>
 <tr><td>First days</td><td>All planned copies are needed until the known traffic goes back for 90% of <code>history_days</code></td></tr>
-<tr><td>A member of a sleep group, with <code>copies: auto</code></td><td>Has copies of its own while it is too busy to share: requests in progress in more than half of the last 30 minutes. At least 1 and at most the ceiling then, else none. It has no spare copies, and its floor is 0</td></tr>
+<tr><td>A member of a sleep group, with <code>copies: auto</code></td><td>Gets copies of its own when it is too busy to share: requests in progress in more than half of the last 30 minutes. At least 1 and at most the ceiling then. It keeps them until that was not so for 30 minutes, so that a model near the limit does not start and stop one all the time. It has no spare copies, and its floor is 0</td></tr>
 <tr><td>Headroom</td><td>GPUs that are free or hold a spare copy: enough to start the floor copies of any one lost machine again, for deployments that accept no outage, or for all (<code>headroom_scope</code>). Only such copies and new versions may use it up; any other copy waits instead. It shrinks when the traffic needs the spare copies that hold it. Where the GPUs are too few for any headroom, as on a single machine, nothing is kept</td></tr>
 <tr><td>New version</td><td>Copies of the old one are replaced one at a time. Meanwhile, the deployment has one copy more, or two when no outage is accepted. Without a free GPU, one of its spare copies makes room first</td></tr>
 <tr><td>Who gets a GPU first</td><td>Floors with headroom, then other floors, needed copies above the floor, new versions, and spare copies. Within each, the lower <code>priority</code> number first. A needed copy never stops for another deployment</td></tr>
@@ -1029,7 +1029,7 @@ scaler: {mode: dry_run}</code></pre>
 <h2>1. What we tested, and with what</h2>
 <p>A GPU test costs money, and a test without a GPU cannot show how vLLM behaves. We therefore test on three levels:</p>
 <ul>
-<li><strong>Programs:</strong> the real <code>tgs-gpu</code>, <code>tgs-machine</code> and Traefik on one computer, with a small stand-in for vLLM. 39 tests, 4 more inside <code>tgs-gpu</code>, and 301 fast tests of the rules and files.</li>
+<li><strong>Programs:</strong> the real <code>tgs-gpu</code>, <code>tgs-machine</code> and Traefik on one computer, with a small stand-in for vLLM. 39 tests, 4 more inside <code>tgs-gpu</code>, and 303 fast tests of the rules and files.</li>
 <li><strong>Simulation:</strong> the whole system in containers on one computer. Real: Docker compose, SSH, two Traefik instances with one shared address, Prometheus, Grafana, the scaler and two sleep groups. Simulated: vLLM and the GPUs. 30 scenarios.</li>
 <li><strong>Real GPU:</strong> vLLM 0.35.0 with open models on rented NVIDIA A100, H100 and A10 GPUs.</li>
 </ul>
@@ -1070,7 +1070,7 @@ scaler: {mode: dry_run}</code></pre>
 <tr><td>A GPU is broken, or someone else uses it</td><td>–</td><td>Yes</td><td>–</td><td>The scaler leaves it alone</td></tr>
 <tr><td>Wrong settings, dry run, kill switch</td><td>–</td><td>Yes</td><td>–</td><td>No action, and the log says why</td></tr>
 <tr class="group"><td colspan="5">Rules and generated files</td></tr>
-<tr><td>Placement, fit, floor, ceiling, headroom, report, router and compose files</td><td>Yes</td><td>–</td><td>–</td><td>301 fast tests, in seconds</td></tr>
+<tr><td>Placement, fit, floor, ceiling, headroom, report, router and compose files</td><td>Yes</td><td>–</td><td>–</td><td>303 fast tests, in seconds</td></tr>
 </tbody></table></div>
 <p><strong>Not covered:</strong></p>
 <ul>

@@ -95,8 +95,8 @@ the same way, after `tgs files` and a copy of the changed folders. A new `image`
 | The command ends early | Every copy in the route still serves. Run it again: it goes on from what runs |
 
 `tgs apply` follows the same rules as the scaler, and reads the traffic as it does. So with `copies: auto`, a
-deployment that moves to a sleep group keeps GPUs of its own while it is new or too busy to share. With a number in
-`copies`, it gives back all of them at once.
+deployment that moves to a sleep group keeps GPUs of its own while it is new, and until it was quiet enough to share for
+30 minutes. With a number in `copies`, it gives back all of them at once.
 
 A deployment that leaves a sleep group keeps its sleeping copies there. They answer when its other copies are full or
 lost, and a change back takes seconds. They hold system RAM. To remove them, keep this order, so that no route leads to
@@ -132,7 +132,7 @@ with `copies` in their record, and only on the devices in `dedicated_gpus` and `
 | No GPU is free for a needed copy | Takes a spare copy of the least important deployment out of the route, stops it once its answers are complete, and starts the needed one there |
 | For 30 minutes, the other copies would have been enough with at most 60% load | Counts one copy less as needed. The number never goes below a floor that it computes from the past traffic |
 | The deployment is new: less than 7 days of traffic are known (`placement.history_days`, from 1 day) | Counts all planned copies as needed |
-| The tier is `sleep_group`, and the deployment is quiet enough to share a GPU | Stops all copies with devices of their own. The sleeping copies answer |
+| The tier is `sleep_group`, and for 30 minutes the deployment was quiet enough to share a GPU | Stops all copies with devices of their own. The sleeping copies answer |
 
 It changes only the number of copies, never their size. The
 [reference](https://bqp007.github.io/tiered-gpu-serving/#r-scaling) has the exact rules, and who gets a free GPU first.

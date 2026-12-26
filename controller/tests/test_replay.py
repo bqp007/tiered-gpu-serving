@@ -52,7 +52,7 @@ def test_it_lends_a_gpu_while_a_sleeping_deployment_is_busy(company, deployments
     past = {"chat-small": traffic([0.5] * 600, [*[0] * 100, *[1] * 200, *[0] * 300])}
     result = replay(company, chat, past)["chat-small"]
     assert (max(result.needed), result.starts, result.over_capacity) == (1, 1, 0)
-    assert sum(result.needed) == 200  # from the 16th busy minute to the 15th quiet one
+    assert sum(result.needed) == 230  # from the 16th busy minute to 30 minutes after the 15th quiet one
 
 
 def test_like_the_scaler_it_keeps_a_lent_gpu_while_the_metrics_are_missing(company, deployments):
