@@ -49,7 +49,7 @@ class Held:
 class Placed:
     starts: list[Start]
     spare_starts: list[Start]  # they can wait
-    leaving: dict[Copy, list[str]]  # spare copy → the deployments that need its devices
+    leaving: dict[Copy, set[str]]  # spare copy → the deployments that need its devices
     no_room: Counter[str]  # deployment → copies that it needs and cannot get
 
 
@@ -79,18 +79,8 @@ def place(
             placed.no_room[copy.deployment] += 1
         else:
             for spare in found:
-                placed.leaving.setdefault(spare, []).append(copy.deployment)
+                placed.leaving.setdefault(spare, set()).add(copy.deployment)
     return placed
-
-
-@dataclass(frozen=True)
-class _Room:
-    devices: Counter[tuple[str, str | None]]  # unused ones, by machine and kind
-    copies: Counter[tuple[str, str]]  # by deployment and machine
-
-    def leaves(self, copy: Copy, kind: str | None) -> None:
-        self.devices[copy.machine, kind] += len(copy.devices)
-        self.copies[copy.deployment, copy.machine] -= 1
 
 
 class _Devices:
@@ -107,7 +97,6 @@ class _Devices:
         self._deployments, self._held, self._doubtful = deployments, held, fleet.doubtful
         self._kinds = {name: machine.devices for name, machine in company.machines.items()}
         self._by_ease = sorted((copy for has in held.values() for copy in has.serving + has.others), key=self._ease)
-        self._replacements = [c for has in held.values() if has.updating for c in has.others if c.current]
         self._leaving: dict[Copy, int] = {}  # and its devices that no other copy waits for yet
         self._free = {
             (machine, kind): sorted(devices, key=lambda device, m=machine: (m, device) in fleet.doubtful)
@@ -115,7 +104,8 @@ class _Devices:
         }
         self._answering = {machine for machine, _ in self._free}
         self._unsure = {kind for machine in fleet.unsure for kind in self._kinds[machine].values()}
-        self._covered_floors = {name: floors[name] for name, d in deployments.items() if covered(company, d)}
+        self._covered_floors = Counter({name: floors[name] for name, d in deployments.items() if covered(company, d)})
+        self._needed = {name: has.needed for name, has in held.items()}
         # Those on the devices that their records ask for. The others go when the change of tier is done.
         good = [
             copy
@@ -130,6 +120,10 @@ class _Devices:
     def take(self, copy: Missing) -> Start | list[Copy]:
         """When too few devices are free: the spare copies that have to leave first. An empty list: no room."""
         d = self._deployments[copy.deployment]
+        going = [spare for spare in self._leaving if self._kind(spare) == d.device_kind]
+        if copy.rank == Rank.NEW_VERSION and going:
+            # It waits for them too. Else it and the deployment that grows would take devices from each other in turns.
+            return going
         for spares, doubtful in self._offers(copy):
             ways = {machine: self._must_leave(copy, d, machine, spares, doubtful) for machine in self._answering}
             machines = [machine for machine, leaving in ways.items() if leaving is not None]
@@ -186,7 +180,7 @@ class _Devices:
         if devices < d.gpus_per_copy or copy.new_machine and self._copies[d.name, machine]:
             return False
         # Covered floors may use the headroom, and an update borrows it for some minutes.
-        return copy.rank in (Rank.COVERED_FLOOR, Rank.NEW_VERSION) or self._keeps_headroom(copy, d, machine, leaving)
+        return copy.rank in (Rank.COVERED_FLOOR, Rank.NEW_VERSION) or self._keeps_headroom(d, machine, leaving)
 
     def _use(
         self, copy: Missing, d: ManagedDeployment, machine: str, leaving: list[Copy], doubtful: bool
@@ -242,38 +236,35 @@ class _Devices:
         ease = [self._ease(spare) for spare in leaving]
         return self._doubts(d, machine), *copies, ease, len(self._usable(d, machine, True)), machine
 
-    def _keeps_headroom(self, copy: Missing, d: ManagedDeployment, machine: str, leaving: list[Copy]) -> bool:
-        """With one more copy there, do the covered floors survive the loss of each machine whose loss they survive now?
-        A spare copy starts only if they survive the loss of any. Nothing is kept on the last machine with such devices:
-        no other one can fail over to it."""
-        returns_soon = d.device_kind in self._unsure
-        if not returns_soon and [kind for _, kind in self._free].count(d.device_kind) == 1:
-            return True
+    def _keeps_headroom(self, d: ManagedDeployment, machine: str, leaving: list[Copy]) -> bool:
+        """With one more copy there, is there headroom for the loss of each machine? Without it the copy may start only
+        when there would be none either if nothing but the covered floors ran, as on the last machine."""
         room = Counter({place: len(devices) for place, devices in self._free.items()})
         for spare, left in self._leaving.items():
             room[spare.machine, self._kind(spare)] += left
-        now, then = _Room(room, self._copies.copy()), _Room(room.copy(), self._copies.copy())
-        for replacement in self._replacements:  # an update gives back what it borrows
-            now.leaves(replacement, self._kind(replacement))
+        copies = self._copies.copy()
         for spare in leaving:
-            then.leaves(spare, d.device_kind)
-        then.devices[machine, d.device_kind] -= d.gpus_per_copy
-        then.copies[d.name, machine] += 1
-        strict = copy.rank == Rank.SPARE or returns_soon
+            room[machine, d.device_kind] += len(spare.devices)
+            copies[spare.deployment, machine] -= 1
+        room[machine, d.device_kind] -= d.gpus_per_copy
+        copies[d.name, machine] += 1
+        returns_soon = d.device_kind in self._unsure  # a machine that does not answer now
         return all(
-            self._survive(failed, then) or not (strict or self._survive(failed, now)) for failed in self._answering
+            self._survive(failed, room, copies, self._needed)
+            or not (returns_soon or self._survive(failed, room, copies, self._covered_floors))
+            for failed in self._answering
         )
 
-    def _survive(self, failed: str, has: _Room) -> bool:
-        """When this machine fails: is there room on the others for the copies of covered floors that it takes along?"""
-        room = Counter({place: devices for place, devices in has.devices.items() if place[0] != failed})
+    def _survive(self, failed: str, room: Counter, copies: Counter, stay: Mapping[str, int]) -> bool:
+        """When this machine fails: is there room on the others for the copies of covered floors that it takes along?
+        Copies above those that `stay` make room."""
+        room = Counter({place: devices for place, devices in room.items() if place[0] != failed})
         lost = []
         for name, d in self._deployments.items():
-            left = {machine: has.copies[name, machine] for machine in self._answering - {failed}}
-            missing = self._covered_floors.get(name, 0) - sum(left.values())
-            lost += [d] * min(has.copies[name, failed], max(0, missing))
-            spare = sum(left.values()) - self._held[name].needed
-            for machine, count in left.items():  # its spare copies make room
+            left = {machine: copies[name, machine] for machine in self._answering - {failed}}
+            lost += [d] * min(copies[name, failed], max(0, self._covered_floors[name] - sum(left.values())))
+            spare = sum(left.values()) - stay[name]
+            for machine, count in left.items():
                 leave = min(count, max(0, spare))
                 room[machine, d.device_kind] += leave * d.gpus_per_copy
                 spare -= leave

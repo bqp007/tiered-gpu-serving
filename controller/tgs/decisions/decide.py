@@ -59,7 +59,7 @@ def _decide(
     actions += placed.spare_starts
     waits_for = {name: step.waits_for for name, step in steps.items()}
     for copy, names in placed.leaving.items():
-        for name in names:
+        for name in sorted(names):
             waits_for[name].append(f"{copy.deployment} gives up {_place(copy)}")
     return Plan(
         actions,
@@ -228,7 +228,7 @@ def _steps(
     too_many = stay.running + (len(added) if rolls_out else 0) > goal.in_route
     removed = _copy_to_remove(d, stay.serving, added) if too_many else None
     going = [c for c in [*has.serving, *has.waiting, *has.starting] if c in leaving]
-    reasons = {c: f"{' and '.join(dict.fromkeys(leaving[c]))} needs its device" for c in going}
+    reasons = {c: f"{' and '.join(sorted(leaving[c]))} needs its device" for c in going}
     route = _route(d, stay, added, removed, goal.in_route, "; ".join([goal.reason, *reasons.values()]), fleet)
     surplus = [c for c in has.waiting if c not in added]
     empty = [c for c in surplus if c.in_progress == 0 and None not in fleet.routes]

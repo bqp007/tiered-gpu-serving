@@ -2,7 +2,7 @@ from collections.abc import Collection
 from dataclasses import replace
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from tgs.commands.replay import SimulatedFleet
@@ -613,6 +613,14 @@ MINUTES_UNTIL_THE_NEXT = st.integers(1, 12)
     ceiling=st.integers(2, 4),
     gpus=st.integers(3, 4),
     keep_spares=st.sets(st.sampled_from(["large", "chat", "batch"])),
+)
+@example(  # an update and a deployment that grows took the same device from each other, without an end
+    timeline=[(("load", "chat", 1.0), 1), (("new version", "chat"), 7), (("new version", "batch"), 3)]
+    + [(("load", "large", 2.0), 1)],
+    actions_per_minute=2,
+    ceiling=3,
+    gpus=4,
+    keep_spares={"chat"},
 )
 def test_under_any_traffic_failures_and_versions_the_limits_hold_and_it_comes_to_rest(
     listed, timeline, actions_per_minute, ceiling, gpus, keep_spares
