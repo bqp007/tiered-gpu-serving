@@ -17,7 +17,7 @@ machines:
   gpu-c: {address: gpu-c, gpu_type: small-80GB, gpus: 3, dedicated_gpus: [1], warm_slices: {2: [3g.40gb, 3g.40gb]}}
   gpu-d: {address: gpu-d, gpu_type: small-80GB, gpus: 3, dedicated_gpus: [1], warm_slices: {2: [3g.40gb, 3g.40gb]}}
 
-sleep_groups:  # 80 GB minus 3 members x 2 GB asleep: 74 GB of room, so two of the three members fit at a time
+sleep_groups:  # 80 GB minus 3 members x 2 GB asleep: 74 GB of room, for chat-small or for both others
   small-1: {machine: gpu-c, gpu: 0, ram_gb: 96}
   small-2: {machine: gpu-d, gpu: 0, ram_gb: 96}
 

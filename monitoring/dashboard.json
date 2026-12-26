@@ -788,7 +788,7 @@
    "id": 16,
    "type": "timeseries",
    "title": "Sleep groups: servers that ended, last hour",
-   "description": "Each one loads again from disk. A frozen one was stopped because its requests made no progress for 10 s.",
+   "description": "Each one loads again from disk. A frozen one was stopped because its requests made no progress for 4 to 10 s.",
    "datasource": {
     "type": "prometheus",
     "uid": "${source}"

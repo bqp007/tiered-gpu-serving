@@ -33,7 +33,7 @@ Every part is optional, and a deployment takes part only when its team agrees. A
 | --- | --- | --- |
 | [Report](controller/README.md#the-report) | Shows per team the GPUs held and how much of them is used, and suggests a tier per deployment. It changes nothing | Stop running it |
 | [Sleep groups](gpu-proxy/README.md) and [warm slices](docs/warm-slices.md) | As above | Change the tier in the record, then `tgs apply` |
-| [Scaler](controller/README.md#the-scaler) | Keeps the planned copies running, and moves GPUs to the deployments whose traffic needs them. A model that may share has copies of its own only while it is too busy to share | Set `mode: pause`, or `copies` to a number |
+| [Scaler](controller/README.md#the-scaler) | Keeps the planned copies running, and moves GPUs to the deployments whose traffic needs them. A model in a sleep group has copies of its own only while it is new, or was lately too busy to share | Set `mode: pause`, or `copies` to a number |
 
 It is not tied to one GPU type: a type is a name and a memory size in the settings. Sleep groups run on any NVIDIA GPU
 that runs vLLM. Warm slices need a GPU with
