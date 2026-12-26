@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass, field, replace
-from urllib.parse import urlsplit
+from dataclasses import dataclass, replace
 
 from ..connections import routes
 from ..fleet import Action, Copy, Fleet, SetRoute, Stop
 from ..settings import Company, Deployment, ManagedDeployment, managed
 from .copies import Need, least_copies
-from .placement import Held, Missing, Rank, covered, place
+from .placement import Missing, Rank, covered, place
+from .roles import Roles
 
 
 @dataclass(frozen=True)
@@ -44,7 +44,7 @@ def _decide(
 ) -> Plan:
     """Only the deployments that are `growing` get the copies that they miss."""
     fleet = replace(fleet, copies=tuple(_judged(copy, company, deployments) for copy in fleet.copies))
-    copies = {name: _Copies.of(name, fleet, company) for name in deployments}
+    copies = {name: Roles.of(name, fleet, company) for name in deployments}
     goals = {name: _goal(company, d, needs[name], copies[name], fleet) for name, d in deployments.items()}
     floors = {name: need.floor for name, need in needs.items()}
     missing = [copy for name in growing for copy in _missing(company, deployments[name], goals[name], copies[name])]
@@ -105,87 +105,6 @@ def _has_its_devices(copy: Copy, company: Company, d: ManagedDeployment) -> bool
 # --- One deployment ---------------------------------------------------------
 
 
-@dataclass
-class _Copies:
-    """One deployment's copies by role."""
-
-    serving: list[Copy] = field(default_factory=list)  # in the route
-    waiting: list[Copy] = field(default_factory=list)  # ready, not in the route: new, or draining
-    starting: list[Copy] = field(default_factory=list)  # or silent, and not in the route
-    failed: list[Copy] = field(default_factory=list)
-    unsure: list[tuple[str, str]] = field(default_factory=list)  # listed: machine that does not answer now, URL
-    away: list[tuple[str, str]] = field(default_factory=list)  # on a failed machine, but Traefik still reaches them
-    foreign_urls: list[str] = field(default_factory=list)  # listed, but no copy that `tgs` started
-
-    @staticmethod
-    def of(name: str, fleet: Fleet, company: Company) -> _Copies:
-        has = _Copies()
-        listed = {url for lists in fleet.routes if lists and name in lists for url in lists[name].urls}
-        for copy in sorted(fleet.copies, key=lambda c: (not c.current, c.machine, c.devices)):
-            if copy.deployment != name:
-                continue
-            if copy.state == "failed":
-                has.failed.append(copy)
-            elif copy.state != "starting" and copy.url in listed:
-                has.serving.append(copy)
-            elif copy.state == "ready":
-                has.waiting.append(copy)
-            else:
-                has.starting.append(copy)
-        machine_at = {machine.address.lower(): machine_name for machine_name, machine in company.machines.items()}
-        for url in sorted(listed - {copy.url for copy in fleet.copies}):  # another deployment may have its port now
-            machine = machine_at.get(urlsplit(url).hostname or "")
-            if machine in fleet.unsure:
-                has.unsure.append((machine, url))
-            elif machine in fleet.failed:
-                # A dead one must go: with each change of the route, Traefik sends to all entries until its next check.
-                if url in fleet.reached:
-                    has.away.append((machine, url))
-            else:
-                has.foreign_urls.append(url)
-        return has
-
-    @property
-    def running(self) -> int:
-        return len(self.serving) + len(self.unsure)
-
-    @property
-    def held(self) -> int:
-        return self.running + len(self.waiting) + len(self.starting)
-
-    @property
-    def replacements(self) -> int:
-        """While a new version rolls out, one copy more than wanted: the new one before, the old one after the swap."""
-        return int(bool(self.old_ones) and (bool(self.new_ones) or any(not c.current for c in self.waiting)))
-
-    @property
-    def old_ones(self) -> list[Copy]:
-        return [c for c in [*self.serving, *self.waiting] if not c.current]
-
-    @property
-    def new_ones(self) -> list[Copy]:
-        """Of the current version, not in the route yet."""
-        return [c for c in [*self.starting, *self.waiting] if c.current]
-
-    @property
-    def machines_serving(self) -> set[str]:
-        return {c.machine for c in self.serving} | {machine for machine, _ in self.unsure}
-
-    @property
-    def machines(self) -> set[str]:
-        return self.machines_serving | {c.machine for c in [*self.waiting, *self.starting]}
-
-    def for_placement(self, needed: int) -> Held:
-        """Without the silent ones: they neither serve nor leave."""
-        serving = [c for c in self.serving if c.in_progress is not None]
-        others = [c for c in [*self.waiting, *self.starting] if c.state != "silent"]
-        return Held(needed, tuple(serving), tuple(others), updating=bool(self.old_ones))
-
-    def without(self, leaving: Collection[Copy]) -> _Copies:
-        lists = {name: getattr(self, name) for name in ("serving", "waiting", "starting")}
-        return replace(self, **{name: [c for c in copies if c not in leaving] for name, copies in lists.items()})
-
-
 @dataclass(frozen=True)
 class _Goal:
     """Of one deployment: its number of copies with devices of their own."""
@@ -197,7 +116,7 @@ class _Goal:
     reason: str
 
 
-def _goal(company: Company, d: ManagedDeployment, need: Need, has: _Copies, fleet: Fleet) -> _Goal:
+def _goal(company: Company, d: ManagedDeployment, need: Need, has: Roles, fleet: Fleet) -> _Goal:
     needed = need.needed(company.scaler, _held(company, d, has), has.running)
     wanted = max(needed, need.ceiling) if need.keeps_spares else needed
     last = 1 if has.running and d.name not in fleet.sleeping else 0
@@ -218,7 +137,7 @@ def _steps(
     company: Company,
     d: ManagedDeployment,
     goal: _Goal,
-    has: _Copies,
+    has: Roles,
     leaving: Mapping[Copy, Collection[str]],
     fleet: Fleet,
 ) -> _Steps:
@@ -241,7 +160,7 @@ def _steps(
     )
 
 
-def _held(company: Company, d: ManagedDeployment, has: _Copies) -> int:
+def _held(company: Company, d: ManagedDeployment, has: Roles) -> int:
     held = has.held - has.replacements
     if d.tier == "sleep_group":  # what an earlier tier left on other devices goes
         copies = [*has.serving, *has.waiting, *has.starting]
@@ -249,7 +168,7 @@ def _held(company: Company, d: ManagedDeployment, has: _Copies) -> int:
     return held
 
 
-def _copies_to_add(d: ManagedDeployment, has: _Copies, want: int, rolls_out: bool) -> list[Copy]:
+def _copies_to_add(d: ManagedDeployment, has: Roles, want: int, rolls_out: bool) -> list[Copy]:
     """To the route: the best are of the current version, on a machine where no other copy serves."""
     ready = sorted(has.waiting, key=lambda c: (not c.current, c.machine in has.machines_serving))
     added = ready[: max(0, want - has.running)]
@@ -276,7 +195,7 @@ def _copy_to_remove(d: ManagedDeployment, serving: list[Copy], added: list[Copy]
 
 
 def _route(
-    d: ManagedDeployment, has: _Copies, added: list[Copy], removed: Copy | None, want: int, reason: str, fleet: Fleet
+    d: ManagedDeployment, has: Roles, added: list[Copy], removed: Copy | None, want: int, reason: str, fleet: Fleet
 ) -> SetRoute:
     urls = [c.url for c in [*has.serving, *added] if c is not removed]
     urls += [url for _, url in [*has.unsure, *has.away]]
@@ -294,7 +213,7 @@ def _differs(company: Company, d: ManagedDeployment, route: SetRoute, fleet: Fle
     return any(has.get(d.name, absent) != wanted for has in fleet.routes if has is not None)
 
 
-def _missing(company: Company, d: ManagedDeployment, goal: _Goal, has: _Copies) -> list[Missing]:
+def _missing(company: Company, d: ManagedDeployment, goal: _Goal, has: Roles) -> list[Missing]:
     def one(rank: Rank, above_floor: int, reason: str, new_machine: bool = False) -> Missing:
         return Missing(rank, d.priority, above_floor, d.name, reason, new_machine)
 
@@ -326,7 +245,7 @@ def _place(copy: Copy) -> str:
 
 
 def _waits_for(
-    d: ManagedDeployment, has: _Copies, surplus: list[Copy], wanted: int, fleet: Fleet, stuck: bool
+    d: ManagedDeployment, has: Roles, surplus: list[Copy], wanted: int, fleet: Fleet, stuck: bool
 ) -> list[str]:
     """`stuck`: a copy has to leave the route, and none can be chosen."""
 

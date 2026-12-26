@@ -203,7 +203,7 @@ and the steps that change it. The rest is in three folders:
 | Folder | What it does | Modules |
 | --- | --- | --- |
 | `commands/` | One module for each command that you run | `files`, `check`, `apply`, `remove`, `report`, `scaler`, and `replay` for `tgs scaler replay` |
-| `decisions/` | The rules. They open no file and no connection, so a test needs no machine | `traffic`: how busy a deployment is. `tiers`: which tier fits. `copies`: how many copies. `placement`: on which GPUs. `decide`: the next steps |
+| `decisions/` | The rules. They open no file and no connection, so a test needs no machine | `traffic`: how busy a deployment is. `tiers`: which tier fits. `copies`: how many copies. `placement`: on which GPUs. `roles`: what each copy does now. `decide`: the next steps |
 | `connections/` | What goes to and comes from other programs | `observer`: the GPU machines and routers. `health`: when a copy counts as ready or failed. `routes`: Traefik's files, and what its API answers. `prometheus`: the metrics. `demand`: how many copies each deployment needs by them, for the scaler, `tgs apply` and `tgs check` |
 
 To change a rule, start in `decisions/`. `tgs-machine`, beside `tgs/`, is a program of its own: it runs on the GPU
