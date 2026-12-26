@@ -175,9 +175,10 @@ func (g *Group) Enter(ctx context.Context, m *Member, ifFree bool) (*turn, error
 	}
 	g.queue = append(g.queue, t)
 	g.plan()
+	limit := seconds(m.WaitS)
 	g.mu.Unlock()
 
-	ctx, cancel := context.WithTimeoutCause(ctx, seconds(m.WaitS), errNoRoom)
+	ctx, cancel := context.WithTimeoutCause(ctx, limit, errNoRoom)
 	defer cancel()
 	var err error
 	select {
