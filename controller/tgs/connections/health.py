@@ -39,10 +39,11 @@ class Verdict:
 
 
 class Health:
-    """Remembers since when a machine or a copy is silent, and on which devices a copy did not start."""
+    """Remembers since when a machine or a copy is silent, which copies were ready, and where a copy did not start."""
 
     def __init__(self) -> None:
         self._silent_since: dict[str, datetime] = {}  # by machine, and by URL of a copy
+        self._was_ready: set[tuple[str, datetime]] = set()  # URL and start of a copy
         self._no_start: dict[tuple[str, str], datetime] = {}  # device → when a copy did not start on it
 
     def judge(self, rule: Scaler, machines: Mapping[str, bool], seen: Sequence[Seen], now: datetime) -> Verdict:
@@ -52,6 +53,8 @@ class Health:
         answers = {s.url: s.healthy and (s.listed or requests[s.url] is not None) for s in seen}
         silent = [key for key, answer in {**machines, **answers}.items() if not answer]
         self._silent_since = {key: self._silent_since.get(key, now) for key in silent}
+        self._was_ready &= {(s.url, s.started) for s in seen}
+        self._was_ready |= {(s.url, s.started) for s in seen if answers[s.url]}
 
         copies = []
         for s in seen:
@@ -71,10 +74,10 @@ class Health:
             return "ready"
         silent = self._silent_for(seen.url, now)
         start = timedelta(minutes=rule.start_timeout_minutes)
-        if not seen.listed and now - seen.started < start:
-            return "starting"
         if loads_again(seen.metrics, seen.deployment) and silent < start:
             return "starting"
+        if not seen.listed and now - seen.started < start:
+            return "silent" if (seen.url, seen.started) in self._was_ready else "starting"
         return "silent" if silent < _failed_after(rule) else "failed"
 
     def _silent_for(self, key: str, now: datetime) -> timedelta:

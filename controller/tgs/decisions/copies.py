@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..settings import Company, Deployment, ManagedDeployment, ScaledDeployment, Scaler
 from .traffic import Traffic
@@ -67,31 +67,26 @@ def need_of(company: Company, d: ManagedDeployment, past: Past = Past(), recent:
     # In a sleep group, no copy of its own is a must and none is spare: the sleeping ones answer.
     asleep = d.tier == "sleep_group"
     floor = 0 if asleep else min(max(least_copies(d), past.floor), ceiling)
+    need = Need(floor, ceiling, keeps_spares=not asleep)
     if past.is_new:
-        cause = "new, so all planned copies are needed"
-        return Need(floor, ceiling, keeps_spares=not asleep, at_least=ceiling, cause=cause)
+        return replace(need, at_least=ceiling, cause="new, so all planned copies are needed")
     if recent is None:
-        return Need(floor, ceiling, keeps_spares=not asleep)
-    at_least, cause = 0, ""
+        return need
     if asleep:
         too_busy = too_busy_to_share(recent, company.placement.idle_share)
         if too_busy is None:
-            return Need(floor, ceiling)
+            return need
         if not too_busy:
             return Need(0, 0, cause="quiet enough to share a GPU")
-        at_least, cause = 1, "too busy to share a GPU"
+        need = replace(need, at_least=1, cause="too busy to share a GPU")
     demands = recent.demands(d.average_rps)
     latest = [v for v in demands[-LATEST_MINUTES:] if not math.isnan(v)]
     waited = [wait > long_wait_s(company, d) for wait in recent.wait_s]
-    return Need(
-        floor,
-        ceiling,
-        not asleep,
-        at_least,
+    return replace(
+        need,
         demand=latest[-1] if latest else None,
         highest=None if any(waited) or any(map(math.isnan, demands)) else max(demands),
         full=waited[-1],
-        cause=cause,
     )
 
 

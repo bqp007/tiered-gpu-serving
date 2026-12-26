@@ -390,16 +390,73 @@ def test_a_spare_copy_stays_when_it_is_the_reserve_for_the_loss_of_a_machine(ful
     assert full.serving("large") == 2
 
 
-def test_with_one_machine_left_its_free_gpus_are_used(full):
+def test_spare_copies_are_the_headroom_and_needed_ones_leave_it_free(full):
+    full.deployments |= {n: replace(full.deployments[n], peak_to_average=p) for n, p in (("large", 2), ("chat", 7))}
+    assert counts(full, QUIET, QUIET, NOTHING) == ({"large": 2, "chat": 6, "batch": 0}, {})
+    assert counts(full, QUIET, load(4.0), NOTHING) == ({"large": 2, "chat": 6, "batch": 0}, {})
+    full.fail("gpu-a")
+    on_one_machine = {"large": 1}  # the copy that belongs on the other one
+    assert counts(full, QUIET, QUIET, NOTHING) == ({"large": 2, "chat": 2, "batch": 0}, on_one_machine)
+
+
+def test_a_needed_copy_does_not_wait_beside_spare_ones(full):
+    """Not even when the headroom was lost to a deployment that is new in a full pool."""
+    large = full.deployments.pop("large")
+    full.deployments["chat"] = replace(full.deployments["chat"], peak_to_average=8)
+    settle(full, {"chat": 1, "batch": 0}, {"chat": QUIET, "batch": NOTHING})
+    assert full.serving("chat") == 8
+    full.deployments["large"] = large
+    assert counts(full, QUIET | {"at_least": 4}, QUIET, load(1.3)) == ({"large": 4, "chat": 2, "batch": 2}, {})
+
+
+def test_a_machine_that_misses_one_look_costs_no_free_gpu(full):
+    full.deployments |= {n: replace(full.deployments[n], peak_to_average=p) for n, p in (("large", 2), ("chat", 7))}
+    loads = {"large": QUIET, "chat": load(2.7), "batch": NOTHING}
+    settle(full, FLOORS, loads)
+    assert full.free() == {"gpu-a": 1, "gpu-b": 1}  # the headroom of `large`
+    seen = full.see()
+    here = tuple(copy for copy in seen.copies if copy.machine == "gpu-a")
+    free = {place: devices for place, devices in seen.free.items() if place[0] == "gpu-a"}
+    missed = replace(seen, copies=here, free=free, unsure=frozenset({"gpu-b"}))
+    plan = full.plan(FLOORS, loads | {"batch": load(0.5)}, missed)
+    assert not any(isinstance(action, Start) for action in plan.actions)
+
+
+def test_a_needed_copy_takes_the_gpu_of_a_spare_one_rather_than_one_where_a_copy_did_not_start(full):
+    full.deployments["chat"] = replace(full.deployments["chat"], peak_to_average=3)
+    counts(full, QUIET, QUIET, NOTHING)
+    seen = full.see()
+    broken = {(machine, device) for (machine, kind), devices in seen.free.items() for device in devices if kind == H100}
+    plan = full.plan(FLOORS, {"batch": load(0.5), "chat": QUIET}, replace(seen, doubtful=frozenset(broken)))
+    assert len(broken) == 1 and [copy.deployment for copy in plan.leaving] == ["chat"]
+
+
+@pytest.mark.parametrize("mode, leaving", [("act", 1), ("pause", 0)])
+def test_with_tgs_apply_a_copy_leaves_for_another_deployment_only_when_a_scaler_starts_that_one(full, mode, leaving):
+    counts(full, QUIET, QUIET, NOTHING)
+    company = replace(full.company, scaler=replace(full.company.scaler, mode=mode))
+    needs = full.needs(FLOORS, {"large": QUIET, "chat": QUIET, "batch": load(0.5)})
+    assert len(plan_for(company, full.deployments, needs, full.see(), "chat").leaving) == leaving
+
+
+def test_two_copies_share_the_gpus_that_one_spare_copy_gives_up(full):
+    chat = replace(full.deployments["chat"], gpus_per_copy=2)
+    full.deployments = {"chat": chat, "batch": full.deployments["batch"]}
+    floors = {"chat": 1, "batch": 0}
+    settle(full, floors, {"chat": QUIET, "batch": NOTHING})
+    plans = [full.step(floors, {"chat": load(1.75), "batch": load(1.3)}) for _ in range(3)]
+    assert [dict(plan.no_room) for plan in plans] == [{}] * 3
+    assert [type(action) for plan in plans for action in plan.actions] == [SetRoute, Stop, Start, Start]
+
+
+def test_on_the_last_machine_all_gpus_are_used(full):
     counts(full, QUIET, QUIET, NOTHING)
     full.fail("gpu-a")
     assert counts(full, load(2.4), QUIET, NOTHING) == ({"large": 3, "chat": 1, "batch": 0}, {"large": 1})
-
-
-def test_planned_copies_leave_the_headroom_free(full):
-    full.deployments["large"] = replace(full.deployments["large"], peak_to_average=2)
-    assert counts(full, QUIET, QUIET, NOTHING) == ({"large": 2, "chat": 4, "batch": 0}, {})
-    assert full.free() == {"gpu-a": 1, "gpu-b": 1}
+    del full.deployments["chat"], full.deployments["batch"]
+    full.copies = {key: value for key, value in full.copies.items() if value[0].deployment == "large"}
+    settle(full, {"large": 2}, {"large": QUIET})
+    assert full.serving("large") == 4
 
 
 def test_a_floor_without_a_free_gpu_takes_that_of_a_spare_copy(full):

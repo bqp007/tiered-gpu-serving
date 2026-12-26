@@ -168,7 +168,7 @@ acting, and all copies keep serving. Run one scaler only.
 | A copy's container ends | Replaces it within seconds. Traefik stops sending to it within seconds |
 | A copy stops answering | The same, after three minutes |
 | A machine is down | Logs why it does not answer. After three minutes, takes its copies out of the route and starts the lost floors on the other machines, highest priority first. A copy that Traefik still reaches stays in the route |
-| A copy does not start on a GPU | Tries another GPU, and takes that one last for an hour. The log has the last lines of the copy |
+| A copy does not start on a GPU | Tries another GPU, if need be that of a spare copy, and takes that one last for an hour. The log has the last lines of the copy |
 | No free GPU, and no spare copy | Logs `no room` every ten seconds with the deployment and the missing copies |
 | Prometheus is down, or has a gap | Counts every copy that runs as needed, so none makes room. Still replaces failed copies |
 | One Traefik instance is down | Goes on with the other; the first gets the routes when it is back. Until then, copies that left the route keep running, because the first may still send to them |

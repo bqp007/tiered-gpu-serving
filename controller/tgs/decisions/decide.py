@@ -20,7 +20,7 @@ class Plan:
     no_room: Counter[str]  # deployment → copies it needs and cannot get
     needed: Mapping[str, int]  # deployment → copies with devices of their own that its traffic needs
     wanted: Mapping[str, int]  # deployment → these and the spare ones
-    leaving: Mapping[Copy, str]  # spare copy → the deployment that needs its devices
+    leaving: Mapping[Copy, Collection[str]]  # spare copy → the deployments that need its devices
     waits_for: Mapping[str, str]  # deployment → what is not as it should be, and no action here can hurry
 
     def first(self, count: int) -> list[Action]:
@@ -32,11 +32,22 @@ class Plan:
 def decide(
     company: Company, deployments: Mapping[str, ManagedDeployment], needs: Mapping[str, Need], fleet: Fleet
 ) -> Plan:
+    return _decide(company, deployments, needs, fleet, growing=deployments)
+
+
+def _decide(
+    company: Company,
+    deployments: Mapping[str, ManagedDeployment],
+    needs: Mapping[str, Need],
+    fleet: Fleet,
+    growing: Collection[str],
+) -> Plan:
+    """Only the deployments that are `growing` get the copies that they miss."""
     fleet = replace(fleet, copies=tuple(_judged(copy, company, deployments) for copy in fleet.copies))
     copies = {name: _Copies.of(name, fleet, company) for name in deployments}
     goals = {name: _goal(company, d, needs[name], copies[name], fleet) for name, d in deployments.items()}
     floors = {name: need.floor for name, need in needs.items()}
-    missing = [copy for name, d in deployments.items() for copy in _missing(company, d, goals[name], copies[name])]
+    missing = [copy for name in growing for copy in _missing(company, deployments[name], goals[name], copies[name])]
     held = {name: has.for_placement(goals[name].needed) for name, has in copies.items()}
     placed = place(company, deployments, floors, fleet, missing, held)
     steps = {n: _steps(company, d, goals[n], copies[n], placed.leaving, fleet) for n, d in deployments.items()}
@@ -47,8 +58,9 @@ def decide(
     actions += [stop for step in steps.values() for stop in step.drained]
     actions += placed.spare_starts
     waits_for = {name: step.waits_for for name, step in steps.items()}
-    for copy, name in placed.leaving.items():
-        waits_for[name].append(f"{copy.deployment} gives up {_place(copy)}")
+    for copy, names in placed.leaving.items():
+        for name in names:
+            waits_for[name].append(f"{copy.deployment} gives up {_place(copy)}")
     return Plan(
         actions,
         no_room=placed.no_room,
@@ -62,12 +74,12 @@ def decide(
 def plan_for(
     company: Company, deployments: Mapping[str, Deployment], needs: Mapping[str, Need], fleet: Fleet, name: str
 ) -> Plan:
-    """The next steps of one deployment, and those of the spare copies that leave for it. The others that run count for
-    the room they need."""
-    running = {copy.deployment for copy in fleet.copies}
-    counted = {n: d for n, d in managed(deployments).items() if n == name or n in running}
-    plan = decide(company, counted, needs, fleet)
-    leaving = [copy for copy, to in plan.leaving.items() if to == name]
+    """The next steps of one deployment, and those of the spare copies that leave for it. The others keep the room that
+    they need. An acting scaler also starts what they miss, so both have to come to the same plan."""
+    all_of_them = managed(deployments)
+    growing = all_of_them if company.scaler.mode == "act" else [name]
+    plan = _decide(company, all_of_them, needs, fleet, growing)
+    leaving = [copy for copy, to in plan.leaving.items() if name in to]
     routes = {copy.deployment for copy in leaving}
     stops = {(copy.machine, copy.devices[0]) for copy in leaving}
 
@@ -203,14 +215,20 @@ class _Steps:
 
 
 def _steps(
-    company: Company, d: ManagedDeployment, goal: _Goal, has: _Copies, leaving: Mapping[Copy, str], fleet: Fleet
+    company: Company,
+    d: ManagedDeployment,
+    goal: _Goal,
+    has: _Copies,
+    leaving: Mapping[Copy, Collection[str]],
+    fleet: Fleet,
 ) -> _Steps:
     stay = has.without(leaving)
     rolls_out = goal.wanted > 0 and any(not c.current for c in stay.serving)
     added = _copies_to_add(d, stay, goal.in_route, rolls_out)
     too_many = stay.running + (len(added) if rolls_out else 0) > goal.in_route
     removed = _copy_to_remove(d, stay.serving, added) if too_many else None
-    reasons = {c: f"{leaving[c]} needs its device" for c in [*has.serving, *has.waiting, *has.starting] if c in leaving}
+    going = [c for c in [*has.serving, *has.waiting, *has.starting] if c in leaving]
+    reasons = {c: f"{' and '.join(dict.fromkeys(leaving[c]))} needs its device" for c in going}
     route = _route(d, stay, added, removed, goal.in_route, "; ".join([goal.reason, *reasons.values()]), fleet)
     surplus = [c for c in has.waiting if c not in added]
     empty = [c for c in surplus if c.in_progress == 0 and None not in fleet.routes]
@@ -293,7 +311,8 @@ def _missing(company: Company, d: ManagedDeployment, goal: _Goal, has: _Copies) 
     if least_copies(d) == 2 and has.held >= goal.needed and len(has.machines) == 1:
         # All copies went to one machine while the others were full. An extra copy leaves later.
         missing.append(one(Rank.COVERED_FLOOR, 0, "all copies on one machine", new_machine=True))
-    for count in range(has.held + len(missing) + 1, goal.wanted + 1):
+    held = has.held + sum(not copy.new_machine for copy in missing)
+    for count in range(held + 1, goal.wanted + 1):
         missing.append(one(Rank.SPARE, count - goal.floor, "planned, and a device is free"))
     return missing
 
