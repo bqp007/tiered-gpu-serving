@@ -41,10 +41,10 @@ running simulation keeps the programs that it started with.
 
 ```sh
 pip install -e . --group dev    # needs pip 25.1 or newer
-pytest -s -p no:cacheprovider --rootdir simulation simulation/test_sleep_group.py    # 7 minutes
-pytest -s -p no:cacheprovider --rootdir simulation simulation/test_tiers.py          # 9 minutes
-pytest -s -p no:cacheprovider --rootdir simulation simulation/test_scaler.py         # 45 minutes
-pytest -s -p no:cacheprovider --rootdir simulation simulation/test_failures.py       # 45 minutes
+pytest -s -p no:cacheprovider --rootdir simulation simulation/test_sleep_group.py    # 8 minutes
+pytest -s -p no:cacheprovider --rootdir simulation simulation/test_tiers.py          # 12 minutes
+pytest -s -p no:cacheprovider --rootdir simulation simulation/test_scaler.py         # 24 minutes
+pytest -s -p no:cacheprovider --rootdir simulation simulation/test_failures.py       # 19 minutes
 ```
 
 On GitHub, they run at the same time and without your computer: under Actions, choose `simulation`, then `Run
