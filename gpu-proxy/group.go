@@ -483,7 +483,7 @@ func (g *Group) awaitProgress(m *Member, s *server, began time.Time) {
 }
 
 // watch returns when the server has ended. When an awake server has requests but makes no progress, it first gives up
-// the waiting ones, so that another copy can answer them, and later ends the server.
+// the waiting ones, so that another copy can answer them. It ends the server later, or now if others need its room.
 func (g *Group) watch(m *Member, s *server) {
 	var page string
 	var queue backlog
@@ -511,9 +511,9 @@ func (g *Group) watch(m *Member, s *server) {
 			go s.warm(killAfter) // progress, if the server only waits for a slow client
 		}
 		g.setFrozen(m, s, silent > frozenAfter)
-		if silent > killAfter {
+		if silent > killAfter || silent > frozenAfter && g.othersWait(m) {
 			g.mu.Lock()
-			log.Printf("%s: requests without progress for %s", m.Name, killAfter)
+			log.Printf("%s: requests without progress for %.0f s", m.Name, silent.Seconds())
 			m.counts.frozen++
 			g.mu.Unlock()
 			s.kill()
@@ -524,6 +524,13 @@ func (g *Group) watch(m *Member, s *server) {
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// othersWait says whether requests for other members wait for room.
+func (g *Group) othersWait(m *Member) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.ContainsFunc(g.queue, func(t *turn) bool { return t.member != m && t.member.state == asleep })
 }
 
 func (g *Group) setFrozen(m *Member, s *server, frozen bool) {
