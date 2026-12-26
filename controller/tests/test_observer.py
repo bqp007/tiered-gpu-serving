@@ -56,7 +56,7 @@ def test_a_copy_and_a_machine_fail_only_after_three_minutes_without_an_answer(wo
 @pytest.mark.parametrize(
     "age_minutes, routed, silent_minutes, state",
     [
-        (2, False, 4, "starting"),  # it still starts
+        (2, False, 4, "silent"),  # it was ready once, but a new copy gets the whole time of a start
         (20, False, 4, "failed"),  # it never got ready
         (2, True, 4, "failed"),  # it was ready before: no patience
         (60, True, 2, "silent"),

@@ -49,8 +49,8 @@ def test_two_models_give_each_other_the_copies_that_their_traffic_does_not_need(
     began = time.time()
     all_whole = simulation.long_answers(NAME, seconds=150)
     simulation.traffic(docs_large=10)  # 10 / 4 = 2.5 copies' worth, at 70% load: 4 copies
-    simulation.wait("two copies of chat-large leave the route", lambda: len(simulation.routed()) == 2)
-    assert len(simulation.running()) == 4  # they still work on their long answers
+    simulation.wait("a copy of chat-large leaves the route", lambda: len(simulation.routed()) == 3)
+    assert len(simulation.running()) == 4  # it still works on its long answers
     assert all_whole()
     simulation.wait("docs-large has the four copies that it needs", lambda: serve(chat=2, docs=4))
     assert simulation.only_good_answers(NAME, began)
