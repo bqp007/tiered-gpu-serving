@@ -1,6 +1,6 @@
 """What do clients see when models share a GPU? Two sleep groups hold each other's second copies, behind one Traefik.
 
-    python sleep_groups.py OUT SECONDS NEW MODEL MODEL...
+    python sleep_groups.py OUT SECONDS NEW MODEL MODEL... [--no-faults]
 
 In this order: the model NEW joins the others, faults of the first and of the last of these others, then four traffic
 runs of SECONDS each. With one GPU, each group gets half of it. Writes OUT/sleep_groups.json. The models are in
@@ -376,13 +376,14 @@ async def traffic(out: Path, fleet: Fleet, s: aiohttp.ClientSession, names: list
     save(out, FILE, "traffic", runs)
 
 
-async def main(out: Path, seconds: int, new: str, old: list[str]) -> None:
+async def main(out: Path, seconds: int, new: str, old: list[str], with_faults: bool) -> None:
     names = [new, *old]
     with gpu_memory(out):
         async with two_groups(out, old, members=len(names)) as (fleet, s):
             save(out, FILE, "join", await join(fleet, s, new, old))
             save(out, FILE, "overhead", await overhead(fleet, s, new))
-            await faults(out, fleet, s, old[0], old[-1])
+            if with_faults:
+                await faults(out, fleet, s, old[0], old[-1])
             await traffic(out, fleet, s, names, seconds)
 
 
@@ -392,6 +393,7 @@ if __name__ == "__main__":
     parser.add_argument("seconds", type=int)
     parser.add_argument("new", choices=MODELS)
     parser.add_argument("models", nargs="+", choices=MODELS)
+    parser.add_argument("--no-faults", action="store_true", help="large models load for minutes after each fault")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    asyncio.run(main(args.out, args.seconds, args.new, args.models))
+    asyncio.run(main(args.out, args.seconds, args.new, args.models, not args.no_faults))
