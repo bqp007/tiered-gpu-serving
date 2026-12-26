@@ -197,7 +197,9 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 #design #live svg{min-width:0}#live .no{font-variant-numeric:tabular-nums}#live figcaption{margin-top:16px}
 #live .off{opacity:.38}
 #live .hot{stroke:var(--em);stroke-width:3.5}
-#live .rq{fill:var(--em)}#live .y{stroke:var(--em);stroke-width:2.4}#live [data-scaler].hot,#live .x{stroke:var(--ink)}#live .down>:not(.no){opacity:.35}#live .x{stroke-width:2.4}
+#live .rq{fill:var(--em)}#live .down>:not(.no){opacity:.35}#live [data-scaler].hot{stroke:var(--ink)}
+#live [data-part=tier2] .bx{stroke:var(--em)}
+#live .f1b{fill:color-mix(in srgb,var(--t1) 45%,var(--bg))}#live .f2b{fill:color-mix(in srgb,var(--em) 45%,var(--bg))}
 #live input{appearance:none;display:block;width:100%;height:32px;margin:6px 0 4px;cursor:pointer;background:var(--steps),linear-gradient(var(--em),var(--em)) 0/calc(var(--p)*100%) 5px no-repeat,linear-gradient(var(--rule),var(--rule)) 0/100% 5px no-repeat}
 #live input::-webkit-slider-thumb{appearance:none;width:18px;height:18px;border-radius:50%;background:var(--em);border:3px solid var(--bg);box-shadow:0 0 0 1px var(--em)}
 #live input::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:var(--em);border:3px solid var(--bg);box-shadow:0 0 0 1px var(--em)}
@@ -435,18 +437,19 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 
 <section class="band" id="d-how"><div class="w">
 <h2>6. How it works</h2>
-<figure id="live"><svg role="img" aria-label="Animation in seven steps. On the left, two machines each have one GPU with room for two awake models, and system RAM for the sleeping ones. A request goes to the main copy of its deployment. When that copy is asleep, an idle one sleeps and it wakes. When machine 1 is lost, the second copy on machine 2 wakes and answers. When machine 1 is back, the main copies wake again. On the right, two deployments, X and Y, planned four copies each and share six GPUs. When the traffic of Y grows, spare copies of X leave, and copies of Y start on their GPUs. When the traffic of X grows, the exchange goes the other way."></svg>
+<figure id="live"><svg role="img" aria-label="Animation in eight steps. On the left is tier 3, sleep groups. Two machines each have one GPU with room for two awake models, and system RAM for the sleeping ones. A request goes to the main copy of its deployment. When that copy is asleep, an idle one sleeps and it wakes. When machine 1 is lost, the second copy on machine 2 wakes and answers. When machine 1 is back, the main copies wake again. On the right are tier 1 and tier 2, with one scaler that starts and stops the copies of both. In tier 1, dedicated, X and Y planned four copies each and share six GPUs. When the traffic of Y grows, spare copies of X leave, and copies of Y start on their GPUs. When the traffic of X grows, the exchange goes the other way. In tier 2, warm slice, B and C planned four copies each and share six slices of two GPUs. When the traffic of B grows, spare copies of C leave, and copies of B start on their slices."></svg>
 <input type="range" min="0" step="0.25" aria-label="Position in the animation">
 <div class="run"><div class="say">
 <p data-s="9"><strong>1. A request.</strong> Each letter is a deployment: one team's one model. Traefik sends a request for E to its main copy. E is awake, so the answer starts at once. The same holds for H.</p>
 <p data-s="10"><strong>2. Turns.</strong> I is asleep: its weights are in system RAM. G was idle the longest, so it sleeps, and I wakes in its room. In our test on two GPUs, the longest wait for this was 4.2&nbsp;s.</p>
 <p data-s="12"><strong>3. A machine is lost.</strong> Machine 1 does not answer, so Traefik sends the same request to the second copy on machine 2. H was idle the longest there, so it sleeps, and E 2nd wakes from system RAM.</p>
 <p data-s="14"><strong>4. The machine is back.</strong> It loads its models from disk, while machine 2 answers. Then its main copies wake. On machine 2, E 2nd sleeps and H wakes after 15&nbsp;s without a request for a second copy, before anyone asks for H.</p>
-<p data-s="10"><strong>5. The plan.</strong> The teams of X and Y planned four copies each, for their peaks. There are six GPUs. X needs two copies now, so its other two are spare. They stay until another deployment needs their GPUs.</p>
+<p data-s="10"><strong>5. The plan.</strong> The teams of X and Y planned four copies each, for their peaks, and share six GPUs. X needs two copies now, so its other two are spare. They stay until another deployment needs their GPUs.</p>
 <p data-s="10"><strong>6. Y grows.</strong> Spare copies of X finish their requests and leave. Copies of Y start on their GPUs. A cold start took 77 to 249&nbsp;s on an A100. Until then, requests above the capacity of Y get HTTP 429.</p>
 <p data-s="11"><strong>7. Y falls, X grows.</strong> The same rule works the other way. A needed copy never leaves for another deployment. So both teams reach their peaks with six GPUs instead of eight, if the peaks come at different times.</p>
+<p data-s="14"><strong>8. The same with slices.</strong> B and C are small models that must always answer at once. GPU 7 and GPU 8, in two machines, are each cut into three fixed slices of equal size. The traffic of B grows, so spare copies of C leave, and copies of B start on their slices.</p>
 </div><div class="btns"><button data-do="play">Play</button><button data-do="restart">Restart</button></div></div>
-<figcaption><strong>Figure 3.</strong> How it works, step by step (illustrative, and faster than in real use). Steps 1 to 4: models take turns on a GPU. Steps 5 to 7: copies get and give up whole GPUs. Drag the bar to go to any point.</figcaption></figure>
+<figcaption><strong>Figure 3.</strong> How it works, step by step (illustrative, and faster than in real use). Steps 1 to 4, tier 3: models take turns on a GPU. Steps 5 to 7, tier 1: copies get and give up whole GPUs. Step 8, tier 2: the same with slices of a GPU. Drag the bar to go to any point.</figcaption></figure>
 <h3 id="d-tiers">6.1 Tiers and placement</h3>
 <div class="scroll"><table class="stack">
 <caption>Table 4. The three tiers, and which models fit each one.</caption>
@@ -1214,10 +1217,12 @@ const mains={1:['E','F'],2:['G','H','I']};
 const requests=[[at(1,.5),'E',[1]],[at(1,3),'H',[2]],[at(2,.5),'I',[2],at(2,4)],[at(3,1.4),'E',[1,2],at(3,7)],[at(4,-.9),'E',[2]],[at(4,8),'E',[1]]];
 const quiet=[at(4,3.2),at(4,6)]; // no request for a second copy on machine 2
 
-// Right. How many copies the traffic needs, and each copy with its GPU, its start and its end.
-const needs={X:[[-9,2],[at(7,1.6),3],[at(7,3.4),4]],Y:[[-9,2],[at(6,.8),3],[at(6,2.8),4],[at(7,.8),2]]};
+// Right. Each deployment with its tier, and how many of its four planned copies the traffic needs. Each copy with its place, start and end.
+const deployments={X:{tier:1,fill:'f1',needs:[[-9,2],[at(7,1.6),3],[at(7,3.4),4]]},Y:{tier:1,fill:'f1b',needs:[[-9,2],[at(6,.8),3],[at(6,2.8),4],[at(7,.8),2]]},
+  B:{tier:2,fill:'f2',needs:[[-9,2],[at(8,4.5),3],[at(8,6.5),4]]},C:{tier:2,fill:'f2b',needs:[[-9,2]]}},planned=[0,1,2,3];
 const owned=[['X',0,-9,999],['X',1,-9,999],['X',2,-9,at(6,4.6)],['X',3,-9,at(6,2.6)],['Y',4,-9,999],['Y',5,-9,999],
-  ['Y',3,at(6,2.8),at(7,3.2)],['Y',2,at(6,4.8),at(7,5.2)],['X',3,at(7,3.4),999],['X',2,at(7,5.4),999]];
+  ['Y',3,at(6,2.8),at(7,3.2)],['Y',2,at(6,4.8),at(7,5.2)],['X',3,at(7,3.4),999],['X',2,at(7,5.4),999],
+  ['B',0,-9,999],['B',3,-9,999],['C',1,-9,999],['C',4,-9,999],['C',2,-9,at(8,8.3)],['C',5,-9,at(8,6.3)],['B',5,at(8,6.5),999],['B',2,at(8,8.5),999]];
 
 const small=matchMedia('(max-width:760px)');
 let L,ways,t=0;const part=k=>svg.querySelector(k),write=(el,s)=>{if(el.textContent!==s)el.textContent=s};
@@ -1231,26 +1236,33 @@ function machine(m){const[x,y]=L.m[m];
   ${Object.keys(copies[m]).map(c=>`<g data-c="${m}${c}">${rect(0,0,W,H,'zz')}${rect(0,0,W,H,'f3 aw')}${text(W/2,20,mains[m].includes(c)?c:c+' 2nd','b n',mid)}${text(W/2,37,'','sm st',mid)}</g>`).join('')}
   ${text(330,62,'','b no','text-anchor="end"')}</g>`}
 
-function draw(){ // L: where things are; trunk is the line from Traefik down the machines, r the two frames, s the right half
-  L=small.matches?{box:'0 0 380 506',traefik:[26,42,120,46],apps:[366,65],trunk:12,m:{1:[27,102],2:[27,302]},r:[[1,1,378,504],[1,1,378,504]],s:[18,68]}
-    :{box:'0 0 1000 452',traefik:[84,204,106,56],apps:[14,232],trunk:137,m:{1:[254,42],2:[254,244]},r:[[1,1,610,450],[627,1,372,450]],s:[641,52]};
-  const[tx,ty,tw,th]=L.traefik,cy=ty+th/2,[r1,r2]=L.r,entry=m=>`${tx+tw/2},${cy} ${L.trunk},${cy} ${L.trunk},${L.m[m][1]+gpuMid} ${L.m[m][0]-2},${L.m[m][1]+gpuMid}`;
+const placeOf={1:i=>[1+i*57.6,134,54,58],2:i=>[3+i%3*55+Math.floor(i/3)*176,427,52,50]}; // by tier, of a copy: x, y, width, height
+function frameOf(tier,y,h,title,about,aboutX){ // of tier 1 or 2, with a line for each deployment
+  return rect(-14,y,372,h,'fr')+text(0,y+27,title,'b')+text(aboutX,y+27,about,'s')
+    +Object.entries(deployments).filter(([,d])=>d.tier===tier).map(([name,d],i)=>text(0,y+58+i*28,name,'b')+text(20,y+58+i*28,'','',`data-need="${name}"`)
+      +planned.map(k=>[246+k*26,y+43+i*28,20,20]).map((box,k)=>rect(...box,'bx')+rect(...box,d.fill,`data-pip="${name}${k}"`)).join('')).join('')}
+
+function draw(){ // L: where things are; trunk is the line from Traefik down the machines, frame the one of tier 3, right the start of the others
+  L=small.matches?{box:'0 0 380 506',traefik:[26,42,120,46],apps:[366,65],trunk:12,m:{1:[27,102],2:[27,302]},frame:[1,1,378,504],right:18}
+    :{box:'0 0 1000 497',traefik:[84,206,106,56],apps:[14,234],trunk:137,m:{1:[254,46],2:[254,288]},frame:[1,1,610,495],right:641};
+  const[tx,ty,tw,th]=L.traefik,cy=ty+th/2,entry=m=>`${tx+tw/2},${cy} ${L.trunk},${cy} ${L.trunk},${L.m[m][1]+gpuMid} ${L.m[m][0]-2},${L.m[m][1]+gpuMid}`;
   svg.setAttribute('viewBox',L.box);
   svg.innerHTML=`<defs><marker id="ml" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs>
-  <g data-r="0">${rect(...r1,'fr')}${text(r1[0]+14,28,'Tier 3 · Sleep groups','b')}${text(r1[0]+186,28,'models take turns, in seconds','s')}
+  <g data-part="tier3">${rect(...L.frame,'fr')}${text(15,28,'Tier 3 · Sleep groups','b')}${text(187,28,'models take turns, in seconds','s')}
     <polyline class="ln" points="${L.apps} ${L.apps[0]<tx?tx:tx+tw},${cy}" marker-end="url(#ml)"/>${text(L.apps[0],cy-14,'requests','s',L.apps[0]<tx?'':'text-anchor="end"')}
     <polyline class="ln" points="${entry(1)}" marker-end="url(#ml)"/><polyline class="ln" points="${entry(2)}" marker-end="url(#ml)"/>
     ${rect(tx,ty,tw,th,'bx')}${text(tx+tw/2,cy-1,'Traefik','b',mid)}${text(tx+tw/2,cy+16,'router','s',mid)}
     ${machine(1)}${machine(2)}
     ${requests.map((r,i)=>`<g data-q="${i}"><circle class="rq" r="12"/>${text(0,5,r[1],'dk b',mid)}</g><g data-a="${i}">${'<circle class="rq" r="4.5"/>'.repeat(3)}</g>`).join('')}</g>
-  <g data-r="1">${rect(...r2,'fr')}${text(r2[0]+14,28,'Tier 1 · Dedicated','b')}${text(r2[0]+160,28,'copies come and go, in minutes','s')}<g transform="translate(${L.s})">
-    ${['X','Y'].map((d,i)=>text(0,15+i*34,d,'b')+text(20,15+i*34,'','','data-need="'+d+'"')+[0,1,2,3].map(k=>rect(240+k*26,i*34,20,20,d==='X'?'bx x':'bx y')+rect(240+k*26,i*34,20,20,d==='X'?'f1':'f2',`data-pip="${d}${k}"`)).join('')).join('')}
-    ${rect(82,80,180,44,'bx','data-scaler')}${text(172,99,'Scaler','b',mid)}${text(172,116,'looks every 10 s','s',mid)}
-    <line class="ln" x1="172" y1="124" x2="172" y2="148" marker-end="url(#ml)"/>
-    ${[0,1,2,3,4,5].map(g=>rect(gpuAt(g)[0],gpuAt(g)[1],108,106,'pn')+text(gpuAt(g)[0]+10,gpuAt(g)[1]+20,'GPU '+(g+1),'s')).join('')}
-    ${owned.map(([d,g],i)=>`<g data-o="${i}" transform="translate(${gpuAt(g)[0]+10} ${gpuAt(g)[1]+32})">${rect(0,0,88,62,d==='X'?'bx x':'bx y')}${rect(0,0,88,62,d==='X'?'f1 fill':'f2 fill')}${text(44,28,d,'b n',mid)}${text(44,48,'','sm st',mid)}</g>`).join('')}</g></g>`;
+  <g transform="translate(${L.right} 0)"><g data-part="tier1">${frameOf(1,1,216,'Tier 1 · Dedicated','whole GPUs, always awake',144)}
+    ${[1,2,3,4,5,6].map((gpu,i)=>rect(i*57.6,106,56,98,'pn')+text(i*57.6+28,125,'GPU '+gpu,'sm',mid)).join('')}${copiesOf(1)}</g>
+    <g data-part="scaler"><line class="ln" x1="172" y1="236" x2="172" y2="219" marker-end="url(#ml)"/><line class="ln" x1="172" y1="278" x2="172" y2="293" marker-end="url(#ml)"/>
+    ${rect(44,236,256,42,'bx','data-scaler')}${text(172,254,'Scaler','b',mid)}${text(172,271,'starts and stops copies, in minutes','s',mid)}</g>
+    <g data-part="tier2">${frameOf(2,295,201,'Tier 2 · Warm slice','slices of a GPU, always awake',156)}
+    ${[7,8].map((gpu,i)=>rect(i*176,400,168,84,'pn')+text(i*176+84,419,`GPU ${gpu}, three MIG slices`,'sm',mid)).join('')}${copiesOf(2)}</g></g>`;
   ways=requests.map(way)}
-const gpuAt=g=>[g%3*118,150+Math.floor(g/3)*116];
+const copiesOf=tier=>owned.map(([name,place],i)=>{const d=deployments[name],[x,y,w,h]=placeOf[tier](place);
+  return d.tier!==tier?'':`<g data-o="${i}" transform="translate(${x} ${y})">${rect(0,0,w,h,'bx')}${rect(0,0,w,h,d.fill+' fill')}${text(w/2,h/2-3,name,'b n',mid)}${text(w/2,h/2+14,'','sm st',mid)}</g>`}).join('');
 
 const ease=f=>f<=0?0:f>=1?1:f*f*(3-2*f),mix=(a,b,f)=>a+(b-a)*f,last=(list,t)=>list.findLast(e=>e[0]<=t)||list[0];
 function along(points,f){ // the point after the part f of the way
@@ -1268,10 +1280,10 @@ function way([t0,c,ms,open]){ // where one request goes: its legs, each [from, t
   return{legs,m,c,from:s+.4,to:s+2.2,back:[...to(m).reverse(),L.apps]}}
 
 function render(){
-  const step=Math.min(says.length-1,starts.findLastIndex(s=>s<=t)),right=step>3;
+  const step=Math.min(says.length-1,starts.findLastIndex(s=>s<=t)),about=step<4?['tier3']:[step<7?'tier1':'tier2','scaler'];
   says.forEach((p,i)=>p.classList.toggle('on',i===step));
   bar.value=t;bar.style.setProperty('--p',t/end);bar.setAttribute('aria-valuetext',says[step].querySelector('strong').textContent);
-  for(const r of[0,1]){const g=part(`[data-r="${r}"]`),on=(r===1)===right;g.style.display=small.matches&&!on?'none':'';g.classList.toggle('off',!on)}
+  for(const g of svg.querySelectorAll('[data-part]')){const left=g.dataset.part==='tier3';g.style.display=small.matches&&left!==step<4?'none':'';g.classList.toggle('off',!about.includes(g.dataset.part))}
   for(const m of[1,2]){
     const down=m===1&&t>=lost[0]&&t<lost[1],loads=m===1&&t>=lost[1]&&t<loaded,g=part(`[data-m="${m}"]`);
     g.classList.toggle('down',down);
@@ -1288,12 +1300,12 @@ function render(){
     const q=part(`[data-q="${i}"]`),leg=w.legs.findLast(l=>l[0]<=t),shown=leg&&t<w.from;
     q.style.display=shown?'':'none';if(shown)q.setAttribute('transform',`translate(${along(leg[2],ease((t-leg[0])/(leg[1]-leg[0])))})`);
     [...part(`[data-a="${i}"]`).children].forEach((dot,k)=>{const f=(t-w.from-.2-k*.16)/1.4;dot.style.display=f>0&&f<1?'':'none';if(f>0&&f<1)dot.setAttribute('transform',`translate(${along(w.back,f)})`)})});
-  const rank={X:0,Y:0};let busy=false;
-  for(const d of['X','Y']){const n=last(needs[d],t)[1];write(part(`[data-need="${d}"]`),`needs ${n} of 4 planned copies`);for(let k=0;k<4;k++)part(`[data-pip="${d}${k}"]`).style.opacity=k<n?1:0}
-  owned.forEach(([d,,from,to],i)=>{
+  const rank={};let busy=false;
+  for(const[name,d]of Object.entries(deployments)){rank[name]=0;const n=last(d.needs,t)[1];write(part(`[data-need="${name}"]`),`needs ${n} of 4 planned copies`);for(const k of planned)part(`[data-pip="${name}${k}"]`).style.opacity=k<n?1:0}
+  owned.forEach(([name,,from,to],i)=>{
     const el=part(`[data-o="${i}"]`),here=t>=from&&t<to;el.style.display=here?'':'none';if(!here)return;
-    const loads=t<from+1.4,leaves=t>to-1,needed=rank[d]++<last(needs[d],t)[1]&&!loads;busy||=loads||leaves;
-    el.style.opacity=Math.min(1,(t-from)/.4,(to-t)/.4);el.querySelector('.fill').style.opacity=needed?1:0;el.classList.toggle('on',needed);
+    const loads=t<from+1.4,leaves=t>to-1,needed=rank[name]++<last(deployments[name].needs,t)[1]&&!loads;busy||=loads||leaves;
+    el.style.opacity=Math.min(1,(t-from)/.4,(to-t)/.4);el.querySelector('.fill').style.opacity=needed?1:loads?.15:0;el.classList.toggle('on',needed);
     write(el.querySelector('.st'),loads?'loads':leaves?'leaves':needed?'needed':'spare')});
   part('[data-scaler]').classList.toggle('hot',busy)}
 
