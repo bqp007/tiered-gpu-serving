@@ -1,6 +1,10 @@
-# Runs the scenarios of the simulation, about 25 minutes, when somebody starts it: Actions, simulation, Run workflow.
+# Runs scenarios of the simulation when somebody starts it: Actions, simulation, Run workflow. All take 25 minutes.
 name: simulation
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: One file or scenario, such as test_failures.py::test_a_crashed_copy_is_replaced. Empty means all.
 permissions:
   contents: read
 jobs:
@@ -8,7 +12,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        file: [test_sleep_group.py, test_tiers.py, test_scaler.py, test_failures.py] # each on a fresh simulation
+        # each on a fresh simulation
+        scenarios: ${{ fromJSON(inputs.only && format('[{0}]', toJSON(inputs.only)) || '["test_sleep_group.py", "test_tiers.py", "test_scaler.py", "test_failures.py"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -19,6 +24,7 @@ jobs:
       - run: pip install -e . --group dev
       - run: docker compose -f simulation/compose.yaml up --build -d
       - run: sudo chown -R "$(id -u)" simulation/state # Docker creates it as root
-      - run: pytest -s -p no:cacheprovider --rootdir simulation simulation/${{ matrix.file }}
+      - run: pytest -s -p no:cacheprovider --rootdir simulation "simulation/$SCENARIOS"
+        env: {SCENARIOS: "${{ matrix.scenarios }}"}
       - if: always() # what the scaler did, and why
         run: docker compose -f simulation/compose.yaml logs --no-log-prefix scaler
