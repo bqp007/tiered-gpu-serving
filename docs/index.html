@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;700;800&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#04140d);--ink:light-dark(#111,#e8f2ec);--mut:light-dark(#555,#9fb5aa);--rule:light-dark(#dcdcdc,#3b5d4c);--card:light-dark(#f5f5f5,#0b2118);--em:#00a86b;--pk:#ffd6e0;--pkl:light-dark(#c24d74,#e88aa6);--t1:light-dark(#111,#457361)}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#04140d);--ink:light-dark(#111,#e8f2ec);--mut:light-dark(#555,#9fb5aa);--rule:light-dark(#dcdcdc,#3b5d4c);--card:light-dark(#f5f5f5,#0b2118);--em:#00a86b;--pk:#ffd6e0;--pkl:light-dark(#c24d74,#e88aa6);--t1:light-dark(#111,#6b7872)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:24px}
@@ -195,7 +195,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 .stack td:nth-child(2):last-child{padding-inline-start:0}.stack td:nth-child(2):last-child::before{content:none}}
 
 #overview #live svg{min-width:0}#live .no{font-variant-numeric:tabular-nums}#live figcaption{margin-top:16px}
-#live .off{opacity:.55}
+#live .off{opacity:.55}#live .off .s{fill:currentColor}
 #live .hot{stroke:var(--em);stroke-width:3.5}
 #live .dot circle{stroke:currentColor;stroke-width:1.2}#live .under{fill:var(--bg)}#live .requests.off{opacity:1}#live .off .dot{opacity:.55}#live .down>:not(.no){opacity:.35}#live .scaler.hot{stroke:var(--ink)}
 #live [data-part=tier2] .bx{stroke:var(--em)}
@@ -399,7 +399,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <li><strong>Two settings files.</strong> One has a record for each deployment, the other the machines and the rules. To change a tier, edit the record and run <code>tgs apply</code>. The change has no downtime.</li>
 </ul>
 <figure id="fig-parts"><div class="scroll" tabindex="0">
-<svg viewBox="0 0 1000 640" role="img" aria-label="Product apps send requests to Traefik. Traefik sends each request to a copy of its deployment: on whole GPUs in tier 1, on a MIG slice of a GPU in each of two machines in tier 2, or in a sleep group in tier 3. Tier 3 shows two sleep groups on two machines. Group 1 has the main copies of E and F and the sleeping second copies of G, H and I. Group 2 has the main copies of G, H and I and the sleeping second copies of E and F. A dashed line from Traefik to group 2 shows that a request goes to the second copy when the first cannot answer. The scaler starts and stops copies in tier 1 and writes the copy list that Traefik reads. The scaler and the report are parts of tgs, tgs-machine starts and stops the copies, and tgs-gpu is in front of each GPU.">
+<svg viewBox="0 0 1000 640" role="img" aria-label="Product apps send requests to Traefik. Traefik sends each request to a copy of its deployment: on whole GPUs in tier 1, on a MIG slice of a GPU in each of two machines in tier 2, or in a sleep group in tier 3. Tier 3 shows two sleep groups on two machines. Group 1 has the main copies of E and F and the sleeping second copies of G, H and I. Group 2 has the main copies of G, H and I and the sleeping second copies of E and F. A dashed line from Traefik to group 2 shows that a request goes to the second copy when the first cannot answer. The scaler starts and stops copies in tiers 1 and 2 and writes the copy list that Traefik reads. The scaler and the report are parts of tgs, tgs-machine starts and stops the copies, and tgs-gpu is in front of each GPU.">
 <defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs>
 <text class="b" x="80" y="252" text-anchor="middle">Product apps</text>
 <rect class="bx" x="20" y="265" width="120" height="40"/><text x="80" y="290" text-anchor="middle">App A</text>
@@ -427,6 +427,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <text x="675" y="55" text-anchor="middle">tgs · gives each copy its GPU</text>
 <line class="ln dash" x1="675" y1="66" x2="675" y2="94" marker-end="url(#m1)"/>
 <text class="s" x="686" y="86">start / stop copies, with tgs-machine</text>
+<polyline class="ln dash" points="790,38 986,38 986,337 972,337" marker-end="url(#m1)"/>
 <polyline class="ln dash" points="560,38 310,38 310,298" marker-end="url(#m1)"/>
 <text class="s" x="435" y="30" text-anchor="middle">writes the routes</text>
 <rect class="pn" x="470" y="96" width="500" height="150"/>
