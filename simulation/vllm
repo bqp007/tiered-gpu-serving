@@ -132,6 +132,8 @@ class Handler(BaseHTTPRequestHandler):
                 fault.unlink()
                 message = "Call to sleep method failed: Memory usage increased after sleeping."
                 self.answer(500, {"error": {"message": message}})
+                time.sleep(0.05)  # like vLLM's web server, which closes the connection right after an error
+                self.close_connection = True
                 return
             self.answer(200, {})
         elif self.path == "/wake_up" and SLEEP_CALLS:
