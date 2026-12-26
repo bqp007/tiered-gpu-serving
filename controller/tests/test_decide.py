@@ -399,6 +399,55 @@ def test_spare_copies_are_the_headroom_and_needed_ones_leave_it_free(full):
     assert counts(full, QUIET, QUIET, NOTHING) == ({"large": 2, "chat": 2, "batch": 0}, on_one_machine)
 
 
+@pytest.mark.parametrize("lost", ["gpu-a", "gpu-b"])
+def test_a_spare_copy_leaves_when_a_needed_one_takes_the_free_gpu_of_the_headroom(listed, lost):
+    fleet = listed("large", "chat", "batch")
+    fleet.keep_spares = {"batch"}
+    fleet.deployments = {name: replace(d, peak_to_average=4) for name, d in fleet.deployments.items()}
+    floors, loads = {"large": 2, "chat": 1, "batch": 1}, {"large": QUIET, "chat": QUIET, "batch": QUIET}
+    settle(fleet, floors, loads)
+    settle(fleet, floors, loads | {"chat": load(2.0)}, minutes=20)
+    assert fleet.serving("chat") == 3
+    fleet.fail(lost)
+    settle(fleet, floors, loads | {"chat": load(2.0)})
+    assert fleet.serving("large") == 2
+
+
+def run_copies(fleet, **names_on):
+    """One copy of each name, with the next GPU of the machine, ready and in the route."""
+    for machine, names in names_on.items():
+        for gpu, name in enumerate(names):
+            fleet.do(Start(name, machine.replace("_", "-"), (str(gpu),), ""))
+    fleet.minute += 5
+    for name in fleet.deployments:
+        urls = sorted(copy.url for copy, _ in fleet.copies.values() if copy.deployment == name)
+        fleet.do(SetRoute(name, tuple(urls), ""))
+
+
+def test_a_spare_copy_on_another_machine_leaves_when_the_headroom_there_is_missing(listed):
+    fleet = listed("large", "chat", "batch")
+    fleet.keep_spares = {"batch"}
+    fleet.deployments["batch"] = replace(fleet.deployments["batch"], peak_to_average=2)
+    run_copies(fleet, gpu_a=["large", "batch"], gpu_b=["large", "chat", "chat", "batch"])
+    loads = {"large": QUIET, "chat": load(2.0), "batch": QUIET}
+    settle(fleet, {"large": 2, "chat": 1, "batch": 1}, loads, minutes=20)
+    assert fleet.serving("chat") == 3
+
+
+def test_a_copy_with_two_gpus_does_not_wait_for_one_machine_after_the_other(listed):
+    """While spare copies that left for it start again on the next one."""
+    fleet = listed("large", "chat", "batch")
+    fleet.keep_spares = {"large", "chat"}
+    fleet.deployments = {name: replace(d, peak_to_average=4) for name, d in fleet.deployments.items()}
+    fleet.deployments["batch"] = replace(fleet.deployments["batch"], gpus_per_copy=2)
+    machine = replace(fleet.company.machines["gpu-a"], gpus=2, dedicated_gpus=(0, 1))
+    machines = {name: replace(machine, address=name) for name in ("gpu-a", "gpu-b", "gpu-c", "gpu-d")}
+    fleet.company = replace(fleet.company, machines=machines)
+    run_copies(fleet, gpu_a=["large", "large"], gpu_b=["large"], gpu_c=["chat"], gpu_d=["large", "chat"])
+    settle(fleet, {"large": 2, "chat": 1, "batch": 1}, {"large": QUIET, "chat": QUIET, "batch": QUIET}, minutes=60)
+    assert fleet.serving("batch") == 1
+
+
 def test_a_needed_copy_does_not_wait_beside_spare_ones(full):
     """Not even when the headroom was lost to a deployment that is new in a full pool."""
     large = full.deployments.pop("large")
@@ -621,6 +670,13 @@ MINUTES_UNTIL_THE_NEXT = st.integers(1, 12)
     ceiling=3,
     gpus=4,
     keep_spares={"chat"},
+)
+@example(  # a spare copy left for `chat`, and started again on the other device that `chat` could have, without an end
+    timeline=[(("load", "chat", 2.0), 1)],
+    actions_per_minute=2,
+    ceiling=4,
+    gpus=4,
+    keep_spares={"batch"},
 )
 def test_under_any_traffic_failures_and_versions_the_limits_hold_and_it_comes_to_rest(
     listed, timeline, actions_per_minute, ceiling, gpus, keep_spares
