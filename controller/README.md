@@ -130,7 +130,7 @@ with `copies` in their record, and only on the devices in `dedicated_gpus` and `
 | --- | --- |
 | A GPU is free | Starts a planned copy that does not run, needed or spare. For the loss of a machine, it keeps room: free GPUs, or those of spare copies |
 | The load is above 70%, or requests wait long inside the copies | Counts more of the planned copies as needed |
-| No GPU is free for a needed copy | Takes a spare copy of the least important deployment out of the route, stops it once its answers are complete, and starts the needed one there |
+| No GPU is free for a needed copy, or only one that it keeps for the loss of a machine | Takes spare copies out of the route, as few as possible and those of the least important deployment first. Stops them once their answers are complete, and then starts the needed one |
 | For 30 minutes, fewer copies would have been enough with at most 60% load | Counts only these as needed. The number never goes below a floor that it computes from the past traffic |
 | The deployment is new: less than 7 days of traffic are known (`placement.history_days`, from 1 day) | Counts all planned copies as needed |
 | The tier is `sleep_group`, and for 30 minutes the deployment was quiet enough to share a GPU | Stops all copies with devices of their own. The sleeping copies answer |

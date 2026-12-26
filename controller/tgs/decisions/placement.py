@@ -67,8 +67,8 @@ def place(
     missing: Iterable[Missing],
     held: Mapping[str, Held],
 ) -> Placed:
-    """A copy starts at once on free devices. When there are none for a copy that is needed, spare copies leave, and it
-    starts after them."""
+    """A copy starts at once on free devices, if the headroom stays. Else, for a copy that is needed, spare copies
+    leave, and it starts after them."""
     devices = _Devices(company, deployments, floors, fleet, held)
     placed = Placed([], [], {}, Counter())
     for copy in sorted(missing):
@@ -118,7 +118,8 @@ class _Devices:
         self._new_copies = Counter((copy.deployment, copy.machine) for copy in good if copy.current)
 
     def take(self, copy: Missing) -> Start | list[Copy]:
-        """When too few devices are free: the spare copies that have to leave first. An empty list: no room."""
+        """When too few devices are free, or the headroom would be lost: the spare copies that have to leave first. An
+        empty list: no room."""
         d = self._deployments[copy.deployment]
         going = [spare for spare in self._leaving if self._kind(spare) == d.device_kind]
         if copy.rank == Rank.NEW_VERSION and going:
@@ -147,17 +148,26 @@ class _Devices:
     def _must_leave(
         self, copy: Missing, d: ManagedDeployment, machine: str, spares: list[Copy], doubtful: bool
     ) -> list[Copy] | None:
-        """The first ones there, until there is room for the copy. None: it cannot go to this machine."""
-        leaving: list[Copy] = []
-        if self._may_use(copy, d, machine, leaving, doubtful):
-            return leaving
-        for spare in spares:
-            its_kind = spare.machine == machine and self._kind(spare) == d.device_kind
-            if its_kind and self._may_leave(spare, {*self._leaving, *leaving}):
-                leaving.append(spare)
-                if self._may_use(copy, d, machine, leaving, doubtful):
-                    return leaving
-        return None
+        """The fewest found that make room for the copy. One there gives its devices, and one on any machine can give
+        back headroom. None: the copy cannot go to this machine."""
+
+        def is_enough(leaving: list[Copy]) -> bool:
+            return self._may_use(copy, d, machine, leaving, doubtful)
+
+        there = [c for c in spares if self._kind(c) == d.device_kind and c.machine == machine]
+        elsewhere = [c for c in spares if self._kind(c) == d.device_kind and c.machine != machine]
+        found = []
+        for order in (there + elsewhere, elsewhere + there):
+            leaving: list[Copy] = []
+            for spare in order:
+                if not is_enough(leaving) and self._may_leave(spare, {*self._leaving, *leaving}):
+                    leaving.append(spare)
+            if is_enough(leaving):
+                for spare in reversed(leaving):
+                    others = [c for c in leaving if c != spare]
+                    leaving = others if is_enough(others) else leaving
+                found.append(leaving)
+        return min(found, key=len, default=None)
 
     def _may_leave(self, copy: Copy, gone: set[Copy]) -> bool:
         """Without it and those `gone`, its deployment has what it needs. For a copy in the route, only the others there
@@ -175,7 +185,8 @@ class _Devices:
 
     def _may_use(self, copy: Missing, d: ManagedDeployment, machine: str, leaving: list[Copy], doubtful: bool) -> bool:
         """When these copies have left: enough devices, and the rules of its rank."""
-        devices = len(self._usable(d, machine, doubtful)) + sum(len(spare.devices) for spare in leaving)
+        devices = len(self._usable(d, machine, doubtful))
+        devices += sum(len(spare.devices) for spare in leaving if spare.machine == machine)
         devices += sum(self._leaving[spare] for spare in self._left_over(d, machine))
         if devices < d.gpus_per_copy or copy.new_machine and self._copies[d.name, machine]:
             return False
@@ -190,17 +201,17 @@ class _Devices:
         free = self._free.get((machine, d.device_kind), [])
         free[:] = [device for device in free if device not in taken]
         self._leaving |= {spare: len(spare.devices) for spare in leaving}
-        waits_for, more = [], d.gpus_per_copy - len(taken)
+        waits_for, more = dict.fromkeys(leaving), d.gpus_per_copy - len(taken)
         for spare in self._left_over(d, machine):
             if more:
                 used = min(more, self._leaving[spare])
                 self._leaving[spare] -= used
                 more -= used
-                waits_for.append(spare)
-        self._copies -= Counter((spare.deployment, machine) for spare in leaving)
+                waits_for[spare] = None
+        self._copies -= Counter((spare.deployment, spare.machine) for spare in leaving)
         self._copies[d.name, machine] += 1
         self._new_copies[d.name, machine] += 1
-        return waits_for or Start(d.name, machine, taken, copy.reason)
+        return list(waits_for) or Start(d.name, machine, taken, copy.reason)
 
     def _kind(self, copy: Copy) -> str | None:
         return self._kinds[copy.machine].get(copy.devices[0])
@@ -227,14 +238,17 @@ class _Devices:
         return in_route, -priority, copy.in_progress or 0, copy.deployment, copy.machine, copy.devices
 
     def _preference(self, d: ManagedDeployment, machine: str, leaving: list[Copy]) -> tuple:
-        """Devices that worked before, then different machines for one deployment's copies, then the spare copies that
-        leave most easily, then the fullest machine.
+        """Devices that worked before, then different machines for one deployment's copies, then the fewest spare copies
+        to wait for, then those that leave most easily, then the fullest machine.
+
+        The fewest first, so that each one that leaves brings the start nearer. Else the copy could wait here and there
+        in turns, while the spare ones start again on the other machine.
 
         A replacement goes to a machine without a copy of the new version, so that the old copy there can leave.
         """
         copies = self._new_copies[d.name, machine], self._copies[d.name, machine]
         ease = [self._ease(spare) for spare in leaving]
-        return self._doubts(d, machine), *copies, ease, len(self._usable(d, machine, True)), machine
+        return self._doubts(d, machine), *copies, len(leaving), ease, len(self._usable(d, machine, True)), machine
 
     def _keeps_headroom(self, d: ManagedDeployment, machine: str, leaving: list[Copy]) -> bool:
         """With one more copy there, is there headroom for the loss of each machine? Without it the copy may start only
@@ -244,8 +258,8 @@ class _Devices:
             room[spare.machine, self._kind(spare)] += left
         copies = self._copies.copy()
         for spare in leaving:
-            room[machine, d.device_kind] += len(spare.devices)
-            copies[spare.deployment, machine] -= 1
+            room[spare.machine, d.device_kind] += len(spare.devices)
+            copies[spare.deployment, spare.machine] -= 1
         room[machine, d.device_kind] -= d.gpus_per_copy
         copies[d.name, machine] += 1
         returns_soon = d.device_kind in self._unsure  # a machine that does not answer now
