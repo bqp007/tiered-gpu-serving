@@ -185,10 +185,10 @@ class Deployment:
     serving_flags: tuple[str, ...] = ()
     gpus_per_copy: int = 1
     weights_gb: float | None = None
-    gpu_memory_gb: float | None = None  # held by one copy today
+    gpu_memory_gb: float | None = None  # held by one copy that its team starts
     average_rps: float | None = None  # the average traffic: one copy is large enough for it
     peak_to_average: float | None = None  # how many times the average the peak is: so many copies are planned
-    copy_start_s: float | None = None  # load reaches the limit → the new copy serves
+    copy_start_s: float = 180.0  # from the start of a copy until it serves. Only the replay uses it
     may_share: bool = False  # a GPU with models of other teams, while it is mostly idle
     outage_accepted: bool | None = None
     accepted_wait_s: float = 10.0  # for a wake, or inside a full copy, before the request is refused
@@ -219,7 +219,6 @@ class ScaledDeployment(ManagedDeployment):
     copies: Literal["auto"] = field()
     average_rps: float = field()
     peak_to_average: float = field()
-    copy_start_s: float = field()
 
 
 def managed(deployments: dict[str, Deployment]) -> dict[str, ManagedDeployment]:
@@ -255,8 +254,10 @@ def load_company(path: Path) -> Company:
             raise SettingsError(f"{where}: unknown gpu_type {machine.gpu_type!r}")
         for gpu in machine.dedicated_gpus:
             _claim(owners, name, gpu, machine, f"{where}.dedicated_gpus")
-        for gpu in machine.warm_slices:
+        for gpu, profiles in machine.warm_slices.items():
             _claim(owners, name, gpu, machine, f"{where}.warm_slices")
+            if unknown := set(profiles) - {s.profile for s in company.gpu_types[machine.gpu_type].slices}:
+                raise SettingsError(f"{where}.warm_slices: {sorted(unknown)} not in the slices of {machine.gpu_type}")
     for name, group in company.sleep_groups.items():
         where = f"{path}: sleep_groups.{name}"
         if not _NAME.fullmatch(name):

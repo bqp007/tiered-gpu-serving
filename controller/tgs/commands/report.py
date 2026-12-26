@@ -121,9 +121,10 @@ def _use(company: Company, d: Deployment, traffic: Traffic, copies: float) -> Us
 
 
 def _copy_gb(company: Company, d: Deployment) -> float:
-    """GPU memory that nobody else can use. Without a measured value, the whole devices of a copy."""
+    """GPU memory that nobody else can use: the whole devices of a copy. Only for copies that a team starts itself, a
+    measured value counts."""
     gpu = company.gpu_types[d.gpu_type]
-    if d.gpu_memory_gb is not None:
+    if d.gpu_memory_gb is not None and d.copies is None:
         return d.gpu_memory_gb
     if d.tier == "warm_slice":
         return next(s.memory_gb for s in gpu.slices if s.profile == d.slice)

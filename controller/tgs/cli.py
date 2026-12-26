@@ -11,6 +11,7 @@ from .commands import check, replay, report, scaler
 from .commands.apply import NotApplied, apply
 from .commands.files import FOLDER, write_files
 from .commands.remove import NotRemoved, remove
+from .connections.demand import Demand
 from .connections.observer import Observer
 from .connections.prometheus import PrometheusError
 from .settings import Company, SettingsError, load_company, load_deployments, scaled
@@ -75,7 +76,7 @@ def _run(args: argparse.Namespace) -> int:
         print(f"Copy each folder to {FOLDER} on the machine of that name.")
         return 0
     if args.command == "apply":
-        apply(company, deployments, args.deployment, Observer(), lambda text: args.yes or _confirmed(text))
+        apply(company, deployments, args.deployment, Observer(), Demand(), lambda text: args.yes or _confirmed(text))
         return 0
     if args.command == "remove":
         remove(company, deployments, args.deployment, Observer(), lambda text: args.yes or _confirmed(text))
@@ -86,7 +87,10 @@ def _run(args: argparse.Namespace) -> int:
 
 
 def _looking_back(company: Company, days: int | None) -> Company:
-    return replace(company, placement=replace(company.placement, history_days=days)) if days else company
+    days = days or company.placement.history_days
+    if not days:
+        raise SettingsError("placement.history_days is 0, so say with --days how far to look back")
+    return replace(company, placement=replace(company.placement, history_days=days))
 
 
 def _confirmed(question: str) -> bool:

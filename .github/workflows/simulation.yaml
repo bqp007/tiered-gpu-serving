@@ -1,4 +1,4 @@
-# Runs the scenarios of the simulation, about 90 minutes, when somebody starts it: Actions, simulation, Run workflow.
+# Runs the scenarios of the simulation, about 50 minutes, when somebody starts it: Actions, simulation, Run workflow.
 name: simulation
 on: workflow_dispatch
 permissions:
@@ -8,9 +8,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        file: [test_sleep_group.py, test_tiers.py, test_scaler.py] # each on a fresh simulation
+        file: [test_sleep_group.py, test_tiers.py, test_scaler.py, test_failures.py] # each on a fresh simulation
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -20,5 +20,5 @@ jobs:
       - run: docker compose -f simulation/compose.yaml up --build -d
       - run: sudo chown -R "$(id -u)" simulation/state # Docker creates it as root
       - run: pytest -s -p no:cacheprovider --rootdir simulation simulation/${{ matrix.file }}
-      - if: failure()
+      - if: always() # what the scaler did, and why
         run: docker compose -f simulation/compose.yaml logs --no-log-prefix scaler

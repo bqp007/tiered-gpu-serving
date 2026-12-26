@@ -3,9 +3,10 @@
 from dataclasses import replace
 
 import pytest
-from world import World
+from world import Metrics, World
 
 from tgs.commands.apply import LOOK_EVERY_S, NotApplied, apply
+from tgs.connections.demand import Demand
 from tgs.connections.observer import MachineError, Observer
 
 
@@ -15,14 +16,15 @@ class Command:
     def __init__(self, company, deployments, **changes):
         self.company = company
         self.records = deployments | {"chat-small": replace(deployments["chat-small"], **changes)}
-        self.world = World(company, self.records)
+        self.world, self.metrics = World(company, self.records), Metrics()
         self.world.in_progress = 0
         self.said, self.waits = [], 0
         self.after = {}  # by number of waits: what happens then
 
     def run(self, name="chat-small", confirm=True):
         observer = Observer(self.world.ask, self.world.get)
-        apply(self.company, self.records, name, observer, lambda _: confirm, self.said.append, self._wait)
+        demand = Demand(self.metrics)
+        apply(self.company, self.records, name, observer, demand, lambda _: confirm, self.said.append, self._wait)
 
     def _wait(self, seconds):
         self.waits += 1
@@ -55,12 +57,26 @@ def test_a_sleeping_deployment_gets_a_copy_of_its_own(command):
     assert "copies of its own after: 1 on A100-80GB" in chat.said[0] and chat.said[-1] == "chat-small: done"
 
 
-def test_with_copies_auto_it_starts_with_all_planned_copies_and_the_scaler_goes_on_from_there(command):
+def test_with_copies_auto_all_planned_copies_start(command):
     chat = command("dedicated", copies="auto")  # its peak is twice the average
     chat.run()
     assert "copies of its own after: 2 on A100-80GB" in chat.said[0]
     urls = "http://gpu-c.internal:9040 http://gpu-d.internal:9040"
     assert chat.requests == ["start chat-small 4"] * 2 + [f"route chat-small {urls}"] * 2
+
+
+def test_it_is_not_done_with_a_part_of_the_planned_copies(command):
+    chat = command("dedicated", copies="auto")
+    ask = chat.world.ask
+
+    def ask_without_the_image_on_one_machine(user, address, request):
+        if address == "gpu-c.internal" and request.startswith("start"):
+            raise MachineError(f"{address}: no such image")
+        return ask(user, address, request)
+
+    chat.world.ask = ask_without_the_image_on_one_machine
+    with pytest.raises(NotApplied, match="gpu-c.internal: no such image"):
+        chat.run()
 
 
 def test_a_copy_goes_when_the_deployment_sleeps_again(command):
@@ -72,11 +88,59 @@ def test_a_copy_goes_when_the_deployment_sleeps_again(command):
     assert chat.requests[:-1] == ["route chat-small"] * 2
 
 
-def test_with_copies_auto_the_scaler_decides_when_a_lent_copy_goes(command):
+def test_with_copies_auto_a_copy_goes_only_when_the_deployment_is_quiet_enough_to_share(command):
     chat = command("sleep_group", copies="auto")
     chat.has_a_copy()
+    chat.metrics.busy["chat-small"] = 31
     chat.run()
-    assert chat.requests == [] and "1 on A100-80GB, until the scaler takes them back" in chat.said[0]
+    assert chat.requests == [] and "1 on A100-80GB, while it is new or too busy to share" in chat.said[0]
+    chat.metrics.busy["chat-small"] = 0
+    chat.run()
+    assert chat.requests[-1] == "stop chat-small 4"
+
+
+def test_a_new_deployment_can_sleep_without_a_free_gpu_for_its_planned_copies(command):
+    chat = command("sleep_group", copies="auto")
+    chat.metrics.new = True
+    _full(chat.world)
+    chat.run()
+    assert chat.requests == [] and chat.said[-1] == "chat-small: done"
+
+
+@pytest.fixture
+def beside_spares(command):
+    """The planned copies of `chat-large` hold all three A100 GPUs here, and its traffic needs one."""
+    chat = command("dedicated", copies=1)
+    facts = {"gpu_type": "A100-80GB", "outage_accepted": True, "peak_to_average": 3, "priority": 3}
+    chat.records["chat-large"] = replace(chat.records["chat-large"], **facts)
+    chat.world = World(chat.company, chat.records)
+    places = (("gpu-c", "4"), ("gpu-c", "5"), ("gpu-d", "4"))
+    chat.world.route_to(*(chat.world.add(f"{machine}.internal", (gpu,)) for machine, gpu in places))
+    chat.metrics.rps["chat-large"] = 1.0
+    return chat
+
+
+def test_a_spare_copy_of_another_deployment_leaves_for_it(beside_spares):
+    chat = beside_spares
+    chat.world.in_progress = 2
+    chat.after[2] = lambda: setattr(chat.world, "in_progress", 0)  # the copy ends its answers first
+    chat.run()
+    assert chat.requests == [
+        *["route chat-large http://gpu-c.internal:9050 http://gpu-d.internal:9040"] * 2,
+        "stop chat-large 4",
+        "start chat-small 4",
+        *["route chat-small http://gpu-c.internal:9040"] * 2,
+    ]
+    assert "  wait: chat-large gives up the copy on gpu-c, device 4" in chat.said
+
+
+def test_without_metrics_no_copy_of_another_deployment_leaves(beside_spares):
+    beside_spares.metrics.silent = True
+    with pytest.raises(
+        NotApplied, match="no room .* Without metrics, no spare copy of another .* can leave: no answer"
+    ):
+        beside_spares.run()
+    assert beside_spares.requests == []
 
 
 @pytest.mark.parametrize("has_a_gpu", [True, False])
@@ -124,9 +188,9 @@ def test_a_router_that_ignores_the_new_route_ends_it_with_the_reason(command):
         return answer
 
     chat.world.ask = ask_a_router_that_ignores_its_files
-    with pytest.raises(NotApplied, match="no effect after 12 tries: route: http://gpu-d.internal:9040"):
+    with pytest.raises(NotApplied, match="no effect after 12 tries: route of chat-small: http://gpu-d"):
         chat.run()
-    assert len([line for line in chat.said if "route: " in line]) == 1
+    assert len([line for line in chat.said if "route of" in line]) == 1
 
 
 def test_it_is_not_done_while_a_new_copy_does_not_answer(command):

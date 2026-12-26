@@ -9,10 +9,11 @@ from pathlib import Path
 
 import pytest
 import yaml
-from world import World
+from world import Metrics, World
 
 from tgs.commands.apply import apply
 from tgs.commands.files import FOLDER
+from tgs.connections.demand import Demand
 from tgs.connections.observer import MachineError, Observer
 from tgs.settings import SleepGroup
 
@@ -86,7 +87,9 @@ def run(company, deployments, tmp_path):
         records = deployments | {"chat-small": replace(deployments["chat-small"], **changes)}
         machines = RealMachines(company, records, tmp_path)
         observer = Observer(machines.ask, machines.get)
-        apply(company, records, "chat-small", observer, lambda _: True, lambda _: None, lambda _: None)
+        apply(
+            company, records, "chat-small", observer, Demand(Metrics()), lambda _: True, lambda _: None, lambda _: None
+        )
         return machines
 
     return run

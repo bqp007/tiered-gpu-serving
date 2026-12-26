@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from dataclasses import replace
 
 import pytest
@@ -22,7 +23,10 @@ QUIET = load(0.1)
 
 
 class FaultyFleet(SimulatedFleet):
-    """Its machines can fail. A test gives the floors and the loads, and the records set the ceilings."""
+    """Its machines can fail. A test gives the floors and the loads, and the records set the ceilings. Only the tests of
+    spare copies have them: the others see what the traffic needs."""
+
+    keep_spares: Collection[str] = ()
 
     def __init__(self, *args):
         super().__init__(*args)
@@ -39,7 +43,8 @@ class FaultyFleet(SimulatedFleet):
 
     def needs(self, floors, loads):
         needs = {name: need_of(self.company, self.deployments[name], Past(floor)) for name, floor in floors.items()}
-        return {name: replace(need, floor=floors[name], **loads.get(name, {})) for name, need in needs.items()}
+        changes = {name: {"floor": floors[name], "keeps_spares": name in self.keep_spares} for name in floors}
+        return {name: replace(need, **changes[name], **loads.get(name, {})) for name, need in needs.items()}
 
     def step(self, floors, loads):
         return super().step(self.needs(floors, loads))
@@ -75,6 +80,11 @@ def listed(company, deployments):
 
 def settle(fleet, floors, loads=None, minutes=12):
     return [fleet.step(floors, loads or {}) for _ in range(minutes)][-1]
+
+
+def _plan_for_chat(fleet, seen):
+    needs = {"chat-small": need_of(fleet.company, fleet.deployments["chat-small"])}
+    return plan_for(fleet.company, fleet.deployments, needs, seen, "chat-small")
 
 
 def machines_of(fleet, name):
@@ -276,7 +286,7 @@ def test_a_copy_started_by_hand_serves_until_a_sleeping_copy_can_answer(listed, 
     fleet.routes["chat-small"] = Route(by_hand)
     for sleeping, urls in ((frozenset(), by_hand), (frozenset({"chat-small"}), frozenset())):
         seen = replace(fleet.see(), sleeping=sleeping)
-        for action in plan_for(fleet.company, fleet.deployments, seen, "chat-small").actions:
+        for action in _plan_for_chat(fleet, seen).actions:
             fleet.do(action)
         assert fleet.routes["chat-small"].urls == urls
 
@@ -328,6 +338,90 @@ def test_an_update_borrows_the_gpus_that_are_kept_free_and_gives_them_back(liste
     fleet.outdate()
     plan = settle(fleet, floors, loads, minutes=60)
     assert fleet.free() == {"gpu-a": 1, "gpu-b": 1} and plan.no_room["chat"]
+
+
+NOTHING = load(0.0)
+FLOORS = {"large": 2, "chat": 1, "batch": 0}
+
+
+@pytest.fixture
+def full(listed):
+    """8 GPUs. All 4 planned copies of `large` and of `chat` run. `batch` shares a GPU, and gets its own when it needs
+    one."""
+    fleet = listed("large", "chat", "batch")
+    fleet.keep_spares = {"large", "chat"}
+    fleet.deployments = {name: replace(d, peak_to_average=4) for name, d in fleet.deployments.items()}
+    fleet.deployments["batch"] = replace(fleet.deployments["batch"], sleep_groups=("small-1",))
+    return fleet
+
+
+def counts(fleet, large, chat, batch):
+    """After these loads for some minutes."""
+    plan = settle(fleet, FLOORS, {"large": large, "chat": chat, "batch": batch}, minutes=40)
+    return {name: fleet.serving(name) for name in FLOORS}, dict(plan.no_room)
+
+
+def test_spare_copies_leave_when_another_deployment_needs_their_gpus_and_come_back_after_it(full):
+    assert counts(full, QUIET, QUIET, NOTHING) == ({"large": 4, "chat": 4, "batch": 0}, {})
+    loads = {"large": QUIET, "chat": QUIET, "batch": load(0.5)}
+    [route] = full.step(FLOORS, loads).actions  # of the less important one. Its copy ends its answers first
+    assert (route.deployment, len(route.urls)) == ("chat", 3) and "batch needs its device" in route.reason
+    [stop] = full.step(FLOORS, loads).actions
+    [start] = full.step(FLOORS, loads).actions
+    assert (stop.deployment, start.deployment) == ("chat", "batch")
+    assert (stop.machine, stop.device) == (start.machine, start.devices[0])
+    assert counts(full, QUIET, QUIET, load(2.0)) == ({"large": 4, "chat": 1, "batch": 3}, {})
+    assert counts(full, QUIET, QUIET, NOTHING) == ({"large": 4, "chat": 4, "batch": 0}, {})
+
+
+def test_a_copy_that_its_own_traffic_needs_does_not_leave(full):
+    counts(full, QUIET, QUIET, NOTHING)
+    lately = load(0.1, 1.7)  # `chat` was busier some minutes ago
+    assert counts(full, load(2.4), lately, load(2.0)) == ({"large": 4, "chat": 3, "batch": 1}, {"batch": 2})
+    without_metrics = settle(full, FLOORS, {"batch": load(2.7)})
+    assert full.serving("chat") == 3 and without_metrics.no_room == {"batch": 3}
+
+
+def test_a_spare_copy_stays_when_it_is_the_reserve_for_the_loss_of_a_machine(full):
+    counts(full, QUIET, QUIET, NOTHING)
+    # Two copies of `large` could carry its traffic. But without the others, each machine needs a free GPU for them.
+    assert counts(full, QUIET, load(2.4), load(2.0)) == ({"large": 4, "chat": 4, "batch": 0}, {"batch": 3})
+    full.fail("gpu-a")
+    assert full.serving("large") == 2
+
+
+def test_with_one_machine_left_its_free_gpus_are_used(full):
+    counts(full, QUIET, QUIET, NOTHING)
+    full.fail("gpu-a")
+    assert counts(full, load(2.4), QUIET, NOTHING) == ({"large": 3, "chat": 1, "batch": 0}, {"large": 1})
+
+
+def test_planned_copies_leave_the_headroom_free(full):
+    full.deployments["large"] = replace(full.deployments["large"], peak_to_average=2)
+    assert counts(full, QUIET, QUIET, NOTHING) == ({"large": 2, "chat": 4, "batch": 0}, {})
+    assert full.free() == {"gpu-a": 1, "gpu-b": 1}
+
+
+def test_a_floor_without_a_free_gpu_takes_that_of_a_spare_copy(full):
+    full.deployments["large"] = replace(full.deployments["large"], peak_to_average=2)
+    counts(full, QUIET, QUIET, NOTHING)
+    machine = full.company.machines["gpu-b"]
+    [free] = full.see().free["gpu-b", H100]
+    fewer = replace(machine, dedicated_gpus=tuple(gpu for gpu in machine.dedicated_gpus if gpu != int(free)))
+    full.company = replace(full.company, machines=full.company.machines | {"gpu-b": fewer})
+    full.fail("gpu-a")
+    on_one_machine = {"large": 1}  # the copy that belongs on the other one
+    assert counts(full, QUIET, QUIET, NOTHING) == ({"large": 2, "chat": 1, "batch": 0}, on_one_machine)
+
+
+def test_an_update_replaces_spare_copies_when_every_gpu_is_in_use(full):
+    counts(full, QUIET, QUIET, NOTHING)
+    full.outdate()
+    for _ in range(80):
+        full.step(FLOORS, {"large": QUIET, "chat": QUIET, "batch": NOTHING})
+        assert full.serving("large") >= 3 and full.serving("chat") >= 2
+    assert (full.serving("large"), full.serving("chat")) == (4, 4)
+    assert all(copy.current for copy, _ in full.copies.values())
 
 
 def test_a_new_version_that_never_gets_ready_leaves_the_old_copies_serving(listed):
@@ -456,12 +550,21 @@ MINUTES_UNTIL_THE_NEXT = st.integers(1, 12)
 
 
 @settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@given(timeline=st.lists(st.tuples(EVENT, MINUTES_UNTIL_THE_NEXT), max_size=25), actions_per_minute=st.integers(1, 4))
+@given(
+    timeline=st.lists(st.tuples(EVENT, MINUTES_UNTIL_THE_NEXT), max_size=25),
+    actions_per_minute=st.integers(1, 4),
+    ceiling=st.integers(2, 4),
+    gpus=st.integers(3, 4),
+    keep_spares=st.sets(st.sampled_from(["large", "chat", "batch"])),
+)
 def test_under_any_traffic_failures_and_versions_the_limits_hold_and_it_comes_to_rest(
-    listed, timeline, actions_per_minute
+    listed, timeline, actions_per_minute, ceiling, gpus, keep_spares
 ):
     fleet = listed("large", "chat", "batch", actions_per_minute=actions_per_minute)
-    fleet.deployments = {n: replace(d, peak_to_average=2) for n, d in fleet.deployments.items()}  # ceiling 2
+    fleet.keep_spares = keep_spares
+    fleet.deployments = {n: replace(d, peak_to_average=ceiling) for n, d in fleet.deployments.items()}
+    smaller = {m: replace(fleet.company.machines[m], dedicated_gpus=tuple(range(gpus))) for m in ("gpu-a", "gpu-b")}
+    fleet.company = replace(fleet.company, machines=fleet.company.machines | smaller)
     floors = {"large": 2, "chat": 1, "batch": 1}
     demand = dict.fromkeys(floors, 0.5)
     windows = {name: [] for name in floors}
@@ -481,7 +584,7 @@ def test_under_any_traffic_failures_and_versions_the_limits_hold_and_it_comes_to
             extra = 1 if fleet.deployments[name].outage_accepted else 2
             assert fleet.held(name) <= fleet.needs(floors, {})[name].ceiling + extra
             if not fleet.down:
-                assert fleet.serving(name) >= min(before[name], floor)
+                assert fleet.serving(name) >= min(before[name], max(floor, plan.needed[name]))
         return plan
 
     settle(fleet, floors)
@@ -498,7 +601,7 @@ def test_under_any_traffic_failures_and_versions_the_limits_hold_and_it_comes_to
         for _ in range(minutes):
             minute()
     fleet.down.clear()
-    for _ in range(150):
+    for _ in range(100):
         minute()
     for _ in range(25):
         plan = minute()
@@ -522,7 +625,7 @@ def test_a_deployment_changes_its_tier_without_a_gap(company, deployments, befor
     fleet = SimulatedFleet(company, {"chat-small": replace(chat, **RECORDS[before])})
 
     def step(sleeping=frozenset({"chat-small"})):
-        plan = plan_for(company, fleet.deployments, replace(fleet.see(), sleeping=sleeping), "chat-small")
+        plan = _plan_for_chat(fleet, replace(fleet.see(), sleeping=sleeping))
         for action in plan.actions:
             fleet.do(action)
         fleet.minute += 1
@@ -561,7 +664,7 @@ def test_only_the_scaler_takes_back_the_gpus_of_a_deployment_that_sleeps_with_co
     def settle(record, sleeping=frozenset({"chat-small"})):
         fleet.deployments = {"chat-small": replace(chat, **RECORDS[record])}
         for _ in range(15):
-            plan = plan_for(company, fleet.deployments, replace(fleet.see(), sleeping=sleeping), "chat-small")
+            plan = _plan_for_chat(fleet, replace(fleet.see(), sleeping=sleeping))
             for action in plan.actions:
                 fleet.do(action)
             fleet.minute += 1

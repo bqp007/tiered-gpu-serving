@@ -33,6 +33,13 @@ def test_each_command_works_on_the_example_settings(tgs, tmp_path, capsys):
     assert "Replay of 1.0 days" in output and "chat-large" in output
 
 
+@pytest.mark.parametrize("command", [("report",), ("scaler", "replay")])
+def test_what_reads_the_past_needs_a_number_of_days(tgs, tmp_path, capsys, command):
+    company = tmp_path / "settings/company.yaml"
+    company.write_text(company.read_text() + "\nplacement: {history_days: 0}\n")
+    assert tgs(*command) == 1 and "--days" in capsys.readouterr().err
+
+
 def test_an_error_in_the_settings_is_one_line(tgs, tmp_path, capsys):
     (tmp_path / "settings/deployments.yaml").write_text("deployments: [{name: x}]")
     assert tgs("files") == 1

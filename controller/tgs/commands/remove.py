@@ -45,10 +45,10 @@ def remove(
     try:
         observer.act(company, RemoveRoute(name))
         for _ in range(int(company.max_restart_limit_s) // LOOK_EVERY_S):
-            if not any(copy.in_progress for copy in copies):
-                break
             wait(LOOK_EVERY_S)
             fleet, copies = look()
+            if all(copy.in_progress == 0 or copy.state in ("starting", "failed") for copy in copies):
+                break
         for copy in copies:
             observer.act(company, Stop(name, copy.machine, copy.devices[0], "removed"))
             say(f"  stopped the copy on {copy.machine}, device {','.join(copy.devices)}")

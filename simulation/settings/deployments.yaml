@@ -10,10 +10,14 @@ deployments:
     weights_gb: 65
     average_rps: 4  # 8 answers at a time, 2 s each
     peak_to_average: 4
-    outage_accepted: false
+    outage_accepted: true
     accepted_wait_s: 5
-    copy_start_s: 20
     priority: 1
+
+  # 4 copies are planned here too: 8 in all, for 6 GPUs. So the two give each other what their traffic does not need.
+  - {name: docs-large, team: docs, model: google/gemma-3-27b-it, engine: vllm, gpu_type: large-80GB, tier: dedicated,
+     copies: auto, serving_flags: ["--max-num-seqs", "8"], weights_gb: 55, average_rps: 4, peak_to_average: 4,
+     outage_accepted: true, accepted_wait_s: 5, priority: 2}
 
   - name: chat-small
     team: assistant
@@ -31,7 +35,6 @@ deployments:
     may_share: true
     outage_accepted: true
     accepted_wait_s: 5
-    copy_start_s: 10
 
   - {name: search-rerank, team: search, model: BAAI/bge-reranker-v2-m3, engine: vllm, gpu_type: small-80GB,
      tier: sleep_group, sleep_groups: [small-1, small-2], awake_memory_gb: 30, weights_gb: 1.1, may_share: true,

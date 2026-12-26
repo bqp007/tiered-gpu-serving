@@ -1,48 +1,31 @@
-"""The scaler: each minute it reads the settings, looks, decides, acts and logs."""
+"""The scaler: every ten seconds it reads the settings, looks, decides, acts and logs."""
 
 from __future__ import annotations
 
 import dataclasses
 import json
 import time
-from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from ..connections import prometheus
+from ..connections.demand import Demand
 from ..connections.observer import MachineError, NotSure, Observer
-from ..connections.prometheus import PrometheusError
-from ..decisions.copies import Past, measured_floor, need_of
 from ..decisions.decide import Plan, decide
-from ..decisions.traffic import Traffic
-from ..fleet import Action
-from ..settings import (
-    Company,
-    ManagedDeployment,
-    ScaledDeployment,
-    SettingsError,
-    load_company,
-    load_deployments,
-    managed,
-    scaled,
-)
+from ..fleet import Action, SetRoute
+from ..settings import Company, SettingsError, load_company, load_deployments, managed
 
-ROUND_S = 60
-PAST_EVERY = timedelta(days=1)
-ReadTraffic = Callable[[Company, Iterable[str], datetime, datetime], dict[str, Traffic]]
+ROUND_S = 10
+MINUTE = timedelta(minutes=1)
 
 
 class Scaler:
-    def __init__(self, settings: Path, observer: Observer, read_traffic: ReadTraffic = prometheus.traffic):
-        self._settings, self._observer, self._read_traffic = settings, observer, read_traffic
-        self._past: dict[str, Past] = {}
-        self._past_at = datetime.min.replace(tzinfo=UTC)
-        self._past_for: dict[str, ScaledDeployment] = {}  # the records it was measured for
-        self._past_rule: tuple = ()  # the settings it was measured with
+    def __init__(self, settings: Path, observer: Observer, demand: Demand):
+        self._settings, self._observer, self._demand = settings, observer, demand
+        self._acted: list[datetime] = []  # when it started or stopped a copy in the last minute
         self._last_entry: dict | None = None
 
     def round(self, now: datetime) -> dict | None:
-        """One minute. Returns what to log; None when nothing changed."""
+        """One look and its actions. Returns what to log; None when nothing changed."""
         try:
             company = load_company(self._settings / "company.yaml")
             records = load_deployments(self._settings / "deployments.yaml", company)
@@ -56,29 +39,17 @@ class Scaler:
         entry: dict = {"mode": company.scaler.mode}
         if fleet.errors:
             entry["no answer"] = fleet.errors
-        try:
-            self._measure_past(company, scaled(records), now)
-        except PrometheusError as error:  # what was measured before stays
-            entry["metrics"] = str(error)
-        deployments = managed(records)
-        recent: dict[str, Traffic] = {}
-        try:
-            recent = self._recent(company, deployments, now)
-        except PrometheusError as error:  # no copy is removed, and failed ones are replaced
-            entry["metrics"] = str(error)
-        needs = {
-            # The past counts only for the record it was measured for.
-            name: need_of(company, d, self._past[name] if self._past_for.get(name) == d else Past(), recent.get(name))
-            for name, d in deployments.items()
-        }
-        plan = decide(company, deployments, needs, fleet)
+        needs, error = self._demand.needs(company, records, now)
+        if error:
+            entry["metrics"] = error
+        plan = decide(company, managed(records), needs, fleet)
         if company.scaler.mode == "act":
-            entry["actions"] = self._act(company, plan)
+            entry["actions"] = self._act(company, plan, now)
         else:
             entry["actions"] = [_describe(action) for action in plan.first(company.scaler.actions_per_minute)]
         if plan.no_room:
             entry["no room"] = dict(plan.no_room)
-        return self._new(entry) or (entry if plan.no_room else None)  # every minute without room is counted
+        return self._new(entry) or (entry if plan.no_room else None)  # a shortage is logged for as long as it lasts
 
     def _new(self, entry: dict) -> dict | None:
         if entry == self._last_entry:
@@ -86,32 +57,17 @@ class Scaler:
         self._last_entry = entry
         return entry
 
-    def _measure_past(self, company: Company, deployments: dict[str, ScaledDeployment], now: datetime) -> None:
-        days, load = rule = (company.placement.history_days, company.scaler.add_at_load)
-        if (deployments, rule) == (self._past_for, self._past_rule) and now - self._past_at < PAST_EVERY:
-            return
-        self._past = dict.fromkeys(deployments, Past())
-        if days:
-            traffic = self._read_traffic(company, deployments, now - timedelta(days), now)
-            self._past = {
-                name: Past(measured_floor(d, traffic[name], load), is_new=not traffic[name].complete)
-                for name, d in deployments.items()
-            }
-        self._past_for, self._past_rule, self._past_at = deployments, rule, now
-
-    def _recent(self, company: Company, deployments: dict[str, ManagedDeployment], now: datetime) -> dict[str, Traffic]:
-        end = now.replace(second=0, microsecond=0)
-        start = end - timedelta(minutes=company.scaler.remove_after_minutes)
-        return self._read_traffic(company, deployments, start, end)
-
-    def _act(self, company: Company, plan: Plan) -> list[dict]:
+    def _act(self, company: Company, plan: Plan, now: datetime) -> list[dict]:
+        self._acted = [at for at in self._acted if now - at < MINUTE]
         results = []
-        for action in plan.first(company.scaler.actions_per_minute):
+        for action in plan.first(max(0, company.scaler.actions_per_minute - len(self._acted))):
+            if not isinstance(action, SetRoute):
+                self._acted.append(now)
             result = _describe(action)
             try:
                 if log := self._observer.act(company, action):
                     result["log"] = log
-            except MachineError as error:  # the next minute sees the real state and tries again
+            except MachineError as error:  # the next round sees the real state and tries again
                 result["error"] = str(error)
             results.append(result)
         return results
@@ -122,7 +78,7 @@ def _describe(action: Action) -> dict:
 
 
 def main(settings: Path) -> int:
-    scaler = Scaler(settings, Observer())
+    scaler = Scaler(settings, Observer(), Demand())
     while True:
         started = time.monotonic()
         now = datetime.now(UTC)

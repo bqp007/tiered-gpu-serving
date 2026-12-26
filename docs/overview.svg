@@ -29,7 +29,7 @@
   <rect x="560" y="270" width="380" height="120" rx="5" fill="#fff" stroke="#1f2328" stroke-width="1.4"/>
   <text x="575" y="296" font-size="15" text-anchor="start" fill="#1f2328" font-weight="600">Dedicated</text>
   <text x="658" y="296" font-size="13" text-anchor="start" fill="#57606a">whole GPUs per copy</text>
-  <text x="575" y="316" font-size="13" text-anchor="start" fill="#57606a">copies between a floor and a ceiling</text>
+  <text x="575" y="316" font-size="13" text-anchor="start" fill="#57606a">the planned copies, while GPUs last</text>
   <rect x="575" y="332" width="108" height="42" rx="5" fill="#dbe9f9" stroke="#1f2328" stroke-width="1.4"/>
   <text x="629.0" y="358" text-anchor="middle" font-size="13">copy 1</text>
   <rect x="697" y="332" width="108" height="42" rx="5" fill="#dbe9f9" stroke="#1f2328" stroke-width="1.4"/>
