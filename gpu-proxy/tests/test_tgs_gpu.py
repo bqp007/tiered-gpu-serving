@@ -43,7 +43,8 @@ class Group:
     def __init__(self, program: Path, folder: Path, company, record, wait_s: float = 5, start_s=60, **env: str):
         self.folder, self.company, self.record, self.wait_s = folder, company, record, wait_s
         scaler = replace(company.scaler, start_timeout_minutes=start_s / 60)
-        self.company = replace(company, sleep_groups={"live": SleepGroup("gpu-c", 3, 96)}, scaler=scaler)
+        groups = {"live": SleepGroup("gpu-c", 3, 96), "other": SleepGroup("gpu-d", 0, 96)}  # only "live" runs
+        self.company = replace(company, sleep_groups=groups, scaler=scaler)
         self.write(MEMBERS)
         self.run(program, **env)
 
@@ -156,7 +157,7 @@ def _free_port() -> int:
 def start(program, company, deployments, tmp_path):
     record = replace(
         deployments["chat-small"],
-        tier=None,
+        tier="sleep_group",
         copies=None,
         sleep_groups=("live",),
         warm_up=WarmUp("/v1/completions", {"prompt": "x"}),
@@ -189,6 +190,30 @@ def test_members_take_turns_within_the_memory(group):
     assert group.most_awake() == 2
     assert not any("request-while-asleep" in group.names(m) for m in MEMBERS)
     assert all(group.names(m).count("started") == 1 for m in MEMBERS)
+
+
+def test_the_main_copies_wake_again_when_a_second_copy_is_quiet(start):
+    group = start(FAKE_SLEEP_S="1").wait_ready()
+    group.wait(lambda: "awake" in group.names(A) and "awake" in group.names(B))  # they fit, so no request waits
+    group.write(MEMBERS, c={"sleep_groups": ("other", "live")})
+    time.sleep(2.5)
+    assert [group.ask(m) for m in (A, B, C)] == [200] * 3 and group.names(A)[-1] == "asleep"
+    asked = time.time()
+    group.wait(lambda: group.names(A)[-1] == "awake")
+    assert time.time() - asked > 15 and group.names(C)[-1] == "asleep" and group.most_awake() == 2
+    status, took = group.timed(A)
+    assert status == 200 and took < 0.5
+
+
+def test_a_second_copy_that_woke_too_late_for_its_request_is_awake_for_the_next_one(start):
+    group = start(wait_s=1, FAKE_SLEEP_S="0.8").wait_ready()
+    group.write(MEMBERS, c={"sleep_groups": ("other", "live")})
+    group.wait(lambda: "awake" in group.names(A) and "awake" in group.names(B))
+    time.sleep(2.5)
+    assert group.ask(C) == 429  # a sleep and a wake take 1.6 s
+    time.sleep(3)
+    status, took = group.timed(C)
+    assert status == 200 and took < 0.3
 
 
 def test_a_busy_member_pauses_for_another_ones_turn_and_goes_on(group, background):
@@ -355,6 +380,15 @@ def test_a_failed_wake_holds_no_memory(group):
     assert group.ask(C) == 503
     fault.unlink()
     assert group.wait_ready(C).ask(C) == 200 and group.most_awake() <= 2
+
+
+def test_a_main_copy_whose_wake_fails_loads_less_and_less_often_and_leaves_the_others_alone(start):
+    group = start()
+    (group.folder / f"{A}.fail_wake").touch()  # before it wakes without a request
+    group.wait_ready(B, C)
+    time.sleep(10)
+    assert group.names(A).count("started") <= 4  # after 1, 2, 4 and 8 s
+    assert all(group.names(m).count("awake") <= 1 for m in (B, C))
 
 
 def test_a_hanging_sleep_holds_no_memory(start):

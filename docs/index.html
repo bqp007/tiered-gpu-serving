@@ -472,6 +472,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <ul>
 <li>A group is one container on one GPU: the vLLM servers of its members, and the program <code>tgs-gpu</code> in front of them. Two groups on two machines hold each other's second copies.</li>
 <li><strong>No idle timeout.</strong> A member sleeps only when another one needs its memory.</li>
+<li><strong>Main copies come back.</strong> The router asks a main copy first. When nobody waits and no second copy in the group had a request in the last 15&nbsp;s, main copies wake without a request, in free room or in that of the second copies. So the first request after a failure or a busy time usually finds its model awake, if the main copies of the group fit on its GPU together.</li>
 <li><strong>Who makes room:</strong> idle members first, the longest unused first. If that is not enough, or another member already waits for room, the router asks the second copy. If it is not enough there either, a busy one pauses there.</li>
 <li><strong>Turns.</strong> The oldest waiting request gets the next room. A busy member stays on the GPU for at least as long as its last sleep and wake took together. Shorter stays would only move weights, and longer ones would only make the others wait.</li>
 <li><strong>One wait limit.</strong> A request waits for its turn at one copy. If that copy passes it on after a wait, the limit starts again at the other one.</li>
@@ -678,7 +679,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <h2>2. tgs-gpu, the program in front of a GPU</h2>
 <p><code>tgs-gpu</code> starts the vLLM servers of one GPU, checks the key of each request and passes it on. With several models, it gives them turns. With one model, it watches the server and starts it again. The router, Prometheus and the scaler call it, clients do not. It has one port: 9000 + 10 × GPU + slice.</p>
 <figure id="fig7"><div class="scroll" tabindex="0">
-<svg viewBox="0 0 1000 290" role="img" aria-label="States of a copy in a sleep group. Starting: loads in the background, answers a warm-up request, then sleeps; the other copy answers requests. Asleep: weights in system RAM; a request wakes it. Awake: on the GPU, answers requests; when another member needs the room it sleeps, and its requests in progress pause. A crash, a freeze or a failed call leads from awake or asleep back to starting.">
+<svg viewBox="0 0 1000 290" role="img" aria-label="States of a copy in a sleep group. Starting: loads in the background, answers a warm-up request, then sleeps; the other copy answers requests. Asleep: weights in system RAM; a request wakes it, and a main copy also wakes when nobody else needs the room. Awake: on the GPU, answers requests; when another member needs the room it sleeps, and its requests in progress pause. A crash, a freeze or a failed call leads from awake or asleep back to starting.">
 <defs><marker id="m4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs>
 <rect class="bx" x="20" y="95" width="210" height="78"/>
 <text class="b" x="125" y="121" text-anchor="middle">Starting</text>
@@ -695,7 +696,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <text class="dk sm" x="880" y="142" text-anchor="middle">weights and KV cache</text>
 <text class="dk sm" x="880" y="160" text-anchor="middle">on the GPU, answers</text>
 <path class="ln" d="M560,95 C620,38 760,38 820,93" marker-end="url(#m4)"/>
-<text x="690" y="24" text-anchor="middle">a request arrives, and there is room</text>
+<text x="690" y="24" text-anchor="middle">there is room for a request, or for a main copy</text>
 <text class="s" x="690" y="42" text-anchor="middle">wake: 0.1 to 1.7 s</text>
 <path class="ln" d="M780,150 C740,166 640,166 602,150" marker-end="url(#m4)"/>
 <text x="690" y="146" text-anchor="middle">room needed</text>
@@ -732,6 +733,7 @@ svg .tr{stroke:currentColor;stroke-width:2.2;stroke-dasharray:3 4}
 <thead><tr><th>Limit</th><th>Value</th></tr></thead><tbody>
 <tr><td>Wait of a request for its turn in a sleep group, until it goes to vLLM. A copy that is asked next counts it anew</td><td><code>accepted_wait_s</code>, 10&nbsp;s when left out</td></tr>
 <tr><td>Queue inside a copy with a GPU of its own: a new request gets 429</td><td>When it would wait there longer than <code>accepted_wait_s</code>. The wait follows from the requests before it, how many run at the same time, and how long the answers of the last minute ran</td></tr>
+<tr><td>Until main copies wake without a request, while nobody waits</td><td>15&nbsp;s without a request for a second copy</td></tr>
 <tr><td>Pause of a request that has had its turn</td><td>None: it waits for the turns of the others. In our test with seven models on one GPU, 7&nbsp;s at most under light traffic, and 31&nbsp;s with all of them busy</td></tr>
 <tr><td>Shortest stay of a busy member on the GPU</td><td>Its last sleep and its last wake together</td></tr>
 <tr><td>A server with requests makes no progress: it gets a test request</td><td>2&nbsp;s</td></tr>
@@ -952,7 +954,7 @@ scaler: {mode: dry_run}</code></pre>
 <tr><td><code>tgs_gpu_wait_seconds</code></td><td>Histogram: how long requests waited for an awake server</td></tr>
 <tr><td><code>tgs_gpu_refused_total</code></td><td>Requests that got 429: they waited for the whole limit, or their copy was full</td></tr>
 <tr><td><code>tgs_gpu_passed_on_total</code></td><td>Requests that got 503 at once, so that the router asks the other copy</td></tr>
-<tr><td><code>tgs_gpu_wakes_total</code>, <code>tgs_gpu_pauses_total</code></td><td>Wakes, and sleeps with requests in progress</td></tr>
+<tr><td><code>tgs_gpu_wakes_total</code>, <code>tgs_gpu_pauses_total</code></td><td>Wakes, with or without a request, and sleeps with requests in progress</td></tr>
 <tr><td><code>tgs_gpu_servers_ended_total</code></td><td>Servers that ended, for any reason</td></tr>
 <tr><td><code>tgs_gpu_servers_frozen_total</code></td><td>Of these, the ones that were stopped because they made no progress</td></tr>
 </tbody></table></div>
@@ -1030,7 +1032,7 @@ scaler: {mode: dry_run}</code></pre>
 <h2>1. What we tested, and with what</h2>
 <p>A GPU test costs money, and a test without a GPU cannot show how vLLM behaves. We therefore test on three levels:</p>
 <ul>
-<li><strong>Programs:</strong> the real <code>tgs-gpu</code>, <code>tgs-machine</code> and Traefik on one computer, with a small stand-in for vLLM. 40 tests, 4 more inside <code>tgs-gpu</code>, and 307 fast tests of the rules and files.</li>
+<li><strong>Programs:</strong> the real <code>tgs-gpu</code>, <code>tgs-machine</code> and Traefik on one computer, with a small stand-in for vLLM. 43 tests, 4 more inside <code>tgs-gpu</code>, and 307 fast tests of the rules and files.</li>
 <li><strong>Simulation:</strong> the whole system in containers on one computer. Real: Docker compose, SSH, two Traefik instances with one shared address, Prometheus, Grafana, the scaler and two sleep groups. Simulated: vLLM and the GPUs. 30 scenarios.</li>
 <li><strong>Real GPU:</strong> vLLM 0.35.0 with open models on rented NVIDIA A100, H100 and A10 GPUs.</li>
 </ul>
@@ -1101,7 +1103,7 @@ scaler: {mode: dry_run}</code></pre>
 <p>All models of Table&nbsp;1 run in two groups. Each group has an A100 with 80&nbsp;GB, and holds the sleeping second copies of the other. A GPU has room for 66&nbsp;GB of awake models, and the seven need 134&nbsp;GB. In the first three runs, the traffic is random, and six of the seven models got requests. The last two runs have only one GPU, as after the loss of the other one. In the last run, each model gets two requests per second without a break. The wait is the time to the first token.</p>
 <p class="cap">Table 5. Seven models in two groups, 330 seconds each.</p><div class="scroll" tabindex="0" role="group" aria-label="Table 5. Seven models in two groups, scrolls sideways on a small screen"><table class="num tight"><thead><tr><th class="name"></th><th class="n">Light traffic</th><th class="n">Heavy traffic</th><th class="n">Light, on one GPU</th><th class="n">All busy, on one GPU</th></tr></thead><tbody><tr><td class="name">Requests</td><td class="n">937</td><td class="n">1,259</td><td class="n">937</td><td class="n">4,618</td></tr><tr><td class="name">Answered in full</td><td class="n">937</td><td class="n">1,259</td><td class="n">937</td><td class="n">4,451</td></tr><tr><td class="name">Refused (429)</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n">167</td></tr><tr><td class="name">Median wait,&nbsp;s</td><td class="n">0.02</td><td class="n">0.04</td><td class="n">0.03</td><td class="n">3.53</td></tr><tr><td class="name">95th percentile,&nbsp;s</td><td class="n">0.09</td><td class="n">0.10</td><td class="n">4.08</td><td class="n">46.42</td></tr><tr><td class="name">Longest wait,&nbsp;s</td><td class="n">4.19</td><td class="n">0.16</td><td class="n">9.03</td><td class="n">121.96</td></tr><tr><td class="name">Waited over 1&nbsp;s</td><td class="n">4</td><td class="n">0</td><td class="n">198</td><td class="n">3,214</td></tr><tr><td class="name">Pauses</td><td class="n">0</td><td class="n">0</td><td class="n">13</td><td class="n">138</td></tr><tr><td class="name">Longest stop of an answer,&nbsp;s</td><td class="n">0.07</td><td class="n">0.09</td><td class="n">7.03</td><td class="n">31.44</td></tr></tbody></table></div>
 <ul>
-<li><strong>With both GPUs, almost nobody waits.</strong> Of 2,196 requests, four waited over 1&nbsp;s: for a wake of the 26B or the 35B model. All others began within 0.6&nbsp;s. In the heavy run, no request had to wait for a wake.</li>
+<li><strong>With both GPUs, almost nobody waits.</strong> Of 2,196 requests, four waited over 1&nbsp;s: for a wake of the 26B or the 35B model. All others began within 0.6&nbsp;s. After this run, we added the rule that main copies wake again in quiet times. In a replay of the same requests without a GPU, with the measured times of sleep and wake, the longest wait then fell from 4.1 to 0.5&nbsp;s. In the heavy run, no request had to wait for a wake.</li>
 <li><strong>One GPU can carry this light traffic.</strong> No request failed. One in five waited over 1&nbsp;s, because the two largest models do not fit together, and all models took turns.</li>
 <li><strong>The last run is a limit test, not a goal.</strong> The models took turns, and 4% of the requests were refused at the wait limit. Six models kept their waits below 12.1&nbsp;s. The 26B model got more requests than it could answer. They queued inside its server, where the wait limit does not count, for up to two minutes. A deployment that is this busy for long should have its own GPU. The report suggests one, and with <code>copies: auto</code> the scaler starts it.</li>
 <li><strong>A model that joins needs room to load.</strong> The reranker joined while each of the other six got a request every 2&nbsp;s. For the 135&nbsp;s of its two loads, their median wait was 0.8&nbsp;s and the longest 10&nbsp;s, and one of 414 requests was refused. A quiet hour is the better time.</li>

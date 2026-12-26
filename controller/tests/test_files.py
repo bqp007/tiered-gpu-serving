@@ -27,8 +27,9 @@ def test_a_sleep_group_gets_each_members_memory_flags_and_wait(write):
     folder = write() / "gpu-c.internal/sleep-groups/small-1"
     settings = json.loads((folder / "tgs-gpu.json").read_text())
     assert settings["room_mb"] == 76_000  # 80 GB minus 2 members x 2 GB asleep
-    [rerank, _] = settings["members"]
+    [rerank, docs] = settings["members"]
     assert (rerank["memory_mb"], rerank["wait_s"], rerank["start_s"], rerank["restart_limit_s"]) == (4_000, 5, 900, 30)
+    assert rerank["main"] and not docs["main"]
     command = " ".join(rerank["command"])
     assert "--gpu-memory-utilization 0.0500 --kv-cache-memory-bytes 2900000000" in command  # 4 GB minus the weights
     assert "--enable-sleep-mode" in command and "--max-model-len 1024" in command

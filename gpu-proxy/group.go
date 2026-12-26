@@ -33,6 +33,10 @@ var (
 // loadPatience is how long a load waits for idle models to leave. After that, busy ones let it in too.
 const loadPatience = time.Minute
 
+// quietAfter is how long no second copy had a request when main copies wake without one. Until then, a second copy may
+// still stand in for its main copy.
+const quietAfter = 15 * time.Second
+
 // Group decides which models are awake. All fields, and those of its members, belong to mu.
 type Group struct {
 	mu      sync.Mutex
@@ -48,13 +52,13 @@ type Group struct {
 type Member struct {
 	MemberConfig
 	state    state
-	server   *server // nil when off
-	retired  bool    // no longer in the settings; stays until its requests have ended
-	used     time.Time
+	server   *server       // nil when off
+	retired  bool          // no longer in the settings; stays until its requests have ended
+	used     time.Time     // when its last request came, or ended
 	stayFrom time.Time     // its stay on the GPU counts from here; zero: its paused requests do not go on yet
 	slept    time.Duration // how long its last sleep took
 	woke     time.Duration // and its last wake, until its paused requests went on
-	backoff  time.Duration // before its next load, longer after each failure
+	backoff  time.Duration // before its next load, longer after each failure, until it is awake
 	counts   counts
 }
 
@@ -178,6 +182,7 @@ func (g *Group) Ready(name string, ifFree bool) bool {
 func (g *Group) Enter(ctx context.Context, m *Member, ifFree bool) (*turn, error) {
 	t := &turn{member: m, came: time.Now(), result: make(chan error, 1), ifFree: ifFree}
 	g.mu.Lock()
+	m.used = t.came
 	if m.full() {
 		m.counts.waited(0, errNoRoom)
 		g.mu.Unlock()
@@ -288,6 +293,9 @@ func (g *Group) plan() {
 		}
 	}
 	g.settle() // for the states that changed here
+	if len(g.queue) == 0 {
+		next = min(next, g.wakeMainCopies(now))
+	}
 	if g.alarm != nil {
 		g.alarm.Stop()
 	}
@@ -296,6 +304,38 @@ func (g *Group) plan() {
 		defer g.mu.Unlock()
 		g.plan()
 	})
+}
+
+// wakeMainCopies uses the room that nobody waits for. The router asks a main copy first, so it wakes before its next
+// request, in free room or in that of idle second copies. The most recently used one comes first, then the largest, whose
+// wake is the slowest. While second copies are in use, or a member has to load, the room stays free for them. Returns the
+// time until the second copies are quiet.
+func (g *Group) wakeMainCopies(now time.Time) time.Duration {
+	var mains []*Member
+	var left time.Duration
+	for _, m := range g.members {
+		if !m.Main && m.busy() || m.state == off {
+			return time.Hour // the end of its request, or its load, is a change
+		}
+		if !m.Main {
+			left = max(left, quietAfter-now.Sub(m.used))
+		} else if m.state == asleep && !m.retired {
+			mains = append(mains, m)
+		}
+	}
+	if left > 0 {
+		return left
+	}
+	slices.SortFunc(mains, func(a, b *Member) int {
+		return cmp.Or(b.used.Compare(a.used), cmp.Compare(b.MemoryMB, a.MemoryMB))
+	})
+	for _, m := range mains {
+		sleepers, enough := g.mustSleep(m, func(o *Member) bool { return !o.Main })
+		if enough && !g.giveRoom(m, sleepers) {
+			break // the room comes when the sleepers sleep
+		}
+	}
+	return time.Hour
 }
 
 // settle ends the turns that have nothing to wait for: the member is awake, or cannot be soon.
@@ -455,7 +495,10 @@ func (g *Group) change(m *Member, during, after state, step func(*server) error)
 			return
 		}
 		log.Printf("%s: %s after %.2f s", m.Name, after, took.Seconds())
-		m.state, m.used, m.backoff = after, time.Now(), 0
+		m.state = after
+		if after == awake {
+			m.backoff = 0
+		}
 		switch during {
 		case sleeping:
 			m.slept = took
