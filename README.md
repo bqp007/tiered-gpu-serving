@@ -13,8 +13,8 @@ so, and the report shows how little a team uses of the GPUs that it holds.
 A deployment is in one of three tiers. Its record in the settings says which. To change the tier, edit the record and
 run `tgs apply`: the change has no downtime. `tgs` is the command of this repository.
 
-The [web page](https://bqp007.github.io/tiered-gpu-serving/) has the design with its reasons, a reference of the
-settings and endpoints, and the tests with their results.
+The [web page](https://bqp007.github.io/tiered-gpu-serving/) has an overview to present from, the design with its
+reasons, a reference of the settings and endpoints, and the tests with their results.
 
 | Tier | What it gives | For |
 | --- | --- | --- |
