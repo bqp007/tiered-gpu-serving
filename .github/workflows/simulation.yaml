@@ -1,4 +1,4 @@
-# Runs the scenarios of the simulation, about 50 minutes, when somebody starts it: Actions, simulation, Run workflow.
+# Runs the scenarios of the simulation, about 25 minutes, when somebody starts it: Actions, simulation, Run workflow.
 name: simulation
 on: workflow_dispatch
 permissions:
