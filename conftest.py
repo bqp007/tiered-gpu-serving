@@ -22,7 +22,8 @@ def deployments(company):
 
 
 class FakePrometheus(BaseHTTPRequestHandler):
-    """2 RPS for each deployment that it knows, all the time, and one GPU per machine. It may ask for a token."""
+    """2 RPS for each deployment that it knows, all the time, that wait 2 s, and one GPU per machine. It may ask for a
+    token."""
 
     deployments = ("chat-large", "chat-small", "search-rerank", "docs-search")
     machines = ("gpu-a", "gpu-b", "gpu-c", "gpu-d", "somebody-elses-machine")
@@ -39,7 +40,8 @@ class FakePrometheus(BaseHTTPRequestHandler):
         if url.path == "/api/v1/query_range":
             start, end, step = (float(asked[key]) for key in ("start", "end", "step"))
             points = round((end - start) / step) + 1
-            values = [[start + i * step, "2"] for i in range(points)]
+            value = "2" if "rate(" in asked["query"] else "0"
+            values = [[start + i * step, value] for i in range(points)]
             result = [{"metric": {"model_name": name}, "values": values} for name in self.deployments]
             status = 200 if points <= 11_000 else 422  # Prometheus' limit
         else:

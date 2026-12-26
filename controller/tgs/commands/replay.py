@@ -68,8 +68,7 @@ class SimulatedFleet:
 @dataclass
 class Result:
     floor: int
-    held_minutes: int = 0  # copies × minutes
-    highest: int = 0
+    needed: list[int] = field(default_factory=list)  # copies, in each minute
     starts: int = 0
     over_capacity: int = 0  # minutes with more demand than the serving copies can take
     no_room: int = 0
@@ -82,22 +81,20 @@ def replay(company: Company, deployments: dict[str, ScaledDeployment], past: dic
     demands = {name: traffic.demands(deployments[name].average_rps) for name, traffic in past.items()}
 
     def needs(minute: int | None = None) -> dict[str, Need]:
-        """As the scaler finds them in that minute; without one, the floors."""
+        """As the scaler finds them in that minute; without one, as if it had no metrics."""
         recent = {} if minute is None else {n: t.until(minute, rule.remove_after_minutes) for n, t in past.items()}
         return {n: need_of(company, d, Past(results[n].floor), recent.get(n)) for n, d in deployments.items()}
 
     fleet = SimulatedFleet(company, deployments)
     longest_start = max(deployments[name].copy_start_s / 60 for name in past)
-    # Before the clock runs, the floors start: one action in each minute at least, then the last copy and its route.
-    for _ in range(sum(result.floor for result in results.values()) + math.ceil(longest_start) + 2):
+    # Before the clock runs, the copies start: one action in each minute at least, then the last copy and its route.
+    for _ in range(sum(need.ceiling for need in needs().values()) + math.ceil(longest_start) + 2):
         fleet.step(needs())
-    for minute in range(max(map(len, demands.values()))):
+    for minute in range(rule.remove_after_minutes, max(map(len, demands.values()))):  # the first look back is whole
         plan = fleet.step(needs(minute))
         started = Counter(action.deployment for action in plan.actions if isinstance(action, Start))
         for name, result in results.items():
-            held = fleet.held(name)
-            result.held_minutes += held
-            result.highest = max(result.highest, held)
+            result.needed.append(plan.needed[name])
             result.starts += started[name]
             serving = fleet.serving(name) or bool(deployments[name].sleep_groups)  # without a copy, it shares a GPU
             result.over_capacity += demands[name][minute] > serving  # False when unknown
@@ -126,20 +123,22 @@ def render(
     minutes = max(len(traffic.rps) for traffic in past.values())
     columns = "{:<28}{:>9}{:>7}{:>9}{:>9}{:>8}{:>15}{:>9}"
     lines = [
-        f"Replay of {minutes / MINUTES_A_DAY:.1f} days. Copies, then minutes:",
+        f"Replay of {minutes / MINUTES_A_DAY:.1f} days. Copies today, and those that the traffic needs. Then minutes:",
         columns.format("deployment", "today", "floor", "average", "highest", "starts", "over capacity", "no room"),
     ]
     saved: Counter[str] = Counter()
     for name, r in results.items():
-        d, average = deployments[name], r.held_minutes / minutes
+        d, average = deployments[name], sum(r.needed) / len(r.needed)
         if name in today:
             saved[d.device_kind] += (today[name] - average) * d.gpus_per_copy
         measured = f"{today[name]:.1f}" if name in today else "unknown"
-        row = (name, measured, r.floor, f"{average:.1f}", r.highest, r.starts, r.over_capacity, r.no_room)
+        row = (name, measured, r.floor, f"{average:.1f}", max(r.needed), r.starts, r.over_capacity, r.no_room)
         lines.append(columns.format(*row))
         if past[name].known_minutes < minutes:
             lines.append(f"  metrics for {past[name].known_minutes / minutes:.0%} of the minutes")
     for kind, count in saved.items():
         what = "GPUs" if kind in company.gpu_types else "slices"
-        lines.append(f"{kind}: on average {abs(count):.1f} {what} {'fewer' if count >= 0 else 'more'} than today")
+        lines.append(
+            f"{kind}: needed on average {abs(count):.1f} {what} {'fewer' if count >= 0 else 'more'} than today"
+        )
     return "\n".join(lines)

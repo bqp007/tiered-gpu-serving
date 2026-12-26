@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 from ..connections import prometheus
+from ..connections.demand import Demand
 from ..connections.observer import MachineError, NotSure, Observer, traefik_state
 from ..connections.routes import can_answer, sleeping_services
 from ..decisions.decide import plan_for
@@ -76,8 +77,9 @@ def _routers(company: Company, deployments: dict[str, Deployment], get: Callable
 
 
 def _records(company: Company, deployments: dict[str, Deployment], observer: Observer) -> Found:
+    now = datetime.now(UTC)
     try:
-        fleet = observer.fleet(company, deployments, datetime.now(UTC))
+        fleet = observer.fleet(company, deployments, now)
     except NotSure as error:
         yield "copies", str(error)
         return
@@ -86,8 +88,9 @@ def _records(company: Company, deployments: dict[str, Deployment], observer: Obs
             yield f"{company.machines[name].address}: list of copies", error
     # `_routers` has reported a router that does not answer. Here, only the others count.
     fleet = replace(fleet, routes=tuple(route for route in fleet.routes if route is not None))
+    needs, _ = Demand().needs(company, deployments, now)  # `_metrics` has reported a Prometheus that does not answer
     for name in managed(deployments):
-        plan = plan_for(company, deployments, fleet, name)
+        plan = plan_for(company, deployments, needs, fleet, name)
         problem = plan.waits_for.get(name)
         if plan.actions or plan.no_room[name]:
             problem = f"differ from its record: run `tgs apply {name}`"

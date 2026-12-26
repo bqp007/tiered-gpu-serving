@@ -27,8 +27,8 @@ DAY = [1.3 - 1.2 * math.cos(2 * math.pi * minute / 1440) for minute in range(144
 def test_it_shows_what_a_daily_rhythm_would_free(company, chat):
     past = {"chat": traffic([v * 6 for v in DAY])}
     result = replay(company, {"chat": chat}, past)["chat"]
-    assert (result.floor, result.highest, result.over_capacity, result.no_room) == (1, 4, 0, 0)
-    assert 2 < result.held_minutes / 1440 < 3
+    assert (result.floor, max(result.needed), result.over_capacity, result.no_room) == (1, 5, 0, 0)
+    assert 2 < sum(result.needed) / 1440 < 3.5
     short = replace(chat, peak_to_average=1)
     assert replay(company, {"chat": short}, past)["chat"].over_capacity == sum(v > 1 for v in DAY)
 
@@ -42,8 +42,8 @@ def test_it_compares_with_the_devices_of_today_where_prometheus_knows_them(compa
     }
     past = {name: traffic([0.6] * 600) for name in records}
     text = render(company, records, {"chat": 4.0, "sliced": 2.0}, past, replay(company, records, past))
-    assert "H100-80GB: on average 3.0 GPUs fewer than today" in text
-    assert f"{A100} 1g.10gb: on average 1.0 slices fewer than today" in text
+    assert "H100-80GB: needed on average 3.0 GPUs fewer than today" in text
+    assert f"{A100} 1g.10gb: needed on average 1.0 slices fewer than today" in text
     assert [line.split()[1] for line in text.splitlines()[2:5]] == ["4.0", "2.0", "unknown"]
 
 
@@ -51,12 +51,12 @@ def test_it_lends_a_gpu_while_a_sleeping_deployment_is_busy(company, deployments
     chat = {"chat-small": deployments["chat-small"]}
     past = {"chat-small": traffic([0.5] * 600, [*[0] * 100, *[1] * 200, *[0] * 300])}
     result = replay(company, chat, past)["chat-small"]
-    assert (result.highest, result.starts, result.over_capacity) == (1, 1, 0)
-    assert 190 <= result.held_minutes <= 210  # from the 16th busy minute to the 15th quiet one, and its start
+    assert (max(result.needed), result.starts, result.over_capacity) == (1, 1, 0)
+    assert sum(result.needed) == 200  # from the 16th busy minute to the 15th quiet one
 
 
 def test_like_the_scaler_it_keeps_a_lent_gpu_while_the_metrics_are_missing(company, deployments):
     chat = {"chat-small": deployments["chat-small"]}
     busy_then_gap = [*[1] * 100, *[math.nan] * 300, *[0] * 100]
     result = replay(company, chat, {"chat-small": traffic([0.5] * 500, busy_then_gap)})["chat-small"]
-    assert result.starts == 1 and result.held_minutes >= 300 + 80
+    assert result.starts == 1 and sum(result.needed) >= 300 + 80

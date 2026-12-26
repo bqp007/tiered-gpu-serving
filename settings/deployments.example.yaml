@@ -41,7 +41,6 @@ deployments:
     peak_to_average: 2
     may_share: true
     outage_accepted: true
-    copy_start_s: 120           # from the start of a copy until it serves
 
   - name: chat-large
     team: assistant
@@ -49,14 +48,14 @@ deployments:
     engine: vllm
     gpu_type: H100-80GB
     tier: dedicated
-    copies: auto                # follows the traffic, up to the planned copies. A number: always so many
+    copies: auto                # all planned ones, while no other deployment needs their GPUs. A number: always so many
     gpus_per_copy: 1
     weights_gb: 65
     average_rps: 6
     peak_to_average: 4
     outage_accepted: false
     accepted_wait_s: 2
-    copy_start_s: 180
+    copy_start_s: 240           # from the start of a copy until it serves, for `tgs scaler replay`. 180 when left out
     priority: 1                 # 1: a user waits; 2: user-facing, later is fine; 3: internal
 
   - name: docs-search
@@ -65,7 +64,7 @@ deployments:
     engine: vllm
     gpu_type: A100-80GB         # no tier: its team runs it, and the report measures it
     weights_gb: 1.2
-    gpu_memory_gb: 8.4          # that one copy holds. Left out: the whole GPU
+    gpu_memory_gb: 8.4          # that one copy holds, because its team starts it. Left out: the whole GPU
     average_rps: 60
     peak_to_average: 3
     may_share: true

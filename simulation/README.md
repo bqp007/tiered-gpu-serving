@@ -25,10 +25,11 @@ On Linux, run `sudo chown -R $USER simulation/state` first: Docker creates that 
 
 | Do this | Then watch |
 | --- | --- |
-| `echo '{"chat-large": 10}' > simulation/state/traffic.json` | The scaler goes from two copies to four in about four minutes |
-| `echo '{"chat-large": 1, "chat-small": 0.3, "docs-writer": 0.3, "search-rerank": 0.3}' > simulation/state/traffic.json` | It goes back to two, one copy at a time. In the sleep groups, three models take turns on two GPUs |
+| `echo '{"docs-large": 10}' > simulation/state/traffic.json` | `docs-large` gets two of the four GPUs of `chat-large`, whose traffic does not need them |
+| `echo '{"chat-large": 10, "docs-large": 0.5}' > simulation/state/traffic.json` | `chat-large` gets them back, once `docs-large` has been quiet for three minutes |
+| `echo '{"chat-small": 0.3, "docs-writer": 0.3, "search-rerank": 0.3}' > simulation/state/traffic.json` | In the sleep groups, three models take turns on two GPUs |
 | In `simulation/state/settings/deployments.yaml`, set `tier: dedicated` for `chat-small`, then `docker compose -f simulation/compose.yaml exec scaler tgs apply chat-small` | It gets a GPU of its own while its requests go on |
-| `docker compose -f simulation/compose.yaml kill gpu-b` | The copies move to `gpu-a` |
+| `docker compose -f simulation/compose.yaml kill gpu-b`, later `up -d` | The copies on `gpu-a` answer. When the machine is back, all planned copies return |
 | `docker compose -f simulation/compose.yaml kill gpu-c`, later `up -d` | `gpu-d` answers for all three models |
 | Set `mode: pause` in `simulation/state/settings/company.yaml` | The scaler stops acting, and everything keeps serving |
 
@@ -42,12 +43,14 @@ running simulation keeps the programs that it started with.
 pip install -e . --group dev    # needs pip 25.1 or newer
 pytest -s -p no:cacheprovider --rootdir simulation simulation/test_sleep_group.py    # 7 minutes
 pytest -s -p no:cacheprovider --rootdir simulation simulation/test_tiers.py          # 9 minutes
-pytest -s -p no:cacheprovider --rootdir simulation simulation/test_scaler.py         # 90 minutes
+pytest -s -p no:cacheprovider --rootdir simulation simulation/test_scaler.py         # 45 minutes
+pytest -s -p no:cacheprovider --rootdir simulation simulation/test_failures.py       # 45 minutes
 ```
 
-On GitHub, they run without your computer: under Actions, choose `simulation`, then `Run workflow`. Each file gets a
-simulation of its own there.
+On GitHub, they run at the same time and without your computer: under Actions, choose `simulation`, then `Run
+workflow`. Each file gets a simulation of its own there.
 
-The scaler acts once a minute, so its scenarios take long. Each scenario changes the simulation as an operator or a
-fault would, and checks what users get. Start them on a fresh simulation. Each file name says what the scenarios are
-about; `simulation/machine/copy-files` stands for the tool that brings the files of `tgs files` to a machine.
+The scenarios run at the real pace of the scaler and its waits, so they take long. Each scenario changes the
+simulation as an operator or a fault would, and checks what users get. Start them on a fresh simulation. Each file
+name says what the scenarios are about; `simulation/machine/copy-files` stands for the tool that brings the files of
+`tgs files` to a machine.

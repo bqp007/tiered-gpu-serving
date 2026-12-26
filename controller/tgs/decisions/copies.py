@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ..settings import Company, Deployment, ManagedDeployment, ScaledDeployment, Scaler
@@ -22,64 +21,62 @@ class Past:
 
 @dataclass(frozen=True)
 class Need:
-    """The demand decides, between the limits."""
+    """The demand decides, between the limits. A copy above it is a spare one."""
 
     floor: int  # these copies come first, and their place on another machine is kept free
     ceiling: int
+    keeps_spares: bool = False  # it runs up to the ceiling, until another deployment needs a device of a spare copy
     at_least: int = 0
     demand: float | None = None  # copies' worth of traffic now; None: the metrics are missing or old
     highest: float | None = None  # demand of the recent minutes; None: unknown, or requests waited in one of them
     full: bool = False  # requests wait inside the copies now
     cause: str = ""  # of the limits, when it is not the demand
 
-    def wanted(self, rule: Scaler, held: int, serving: int) -> int:
-        """Up at `add_at_load`, or by one when the copies are full. Down by one when the others would have carried each
-        of the recent minutes at `load_after_removal`. Without metrics, as many as there are.
+    def needed(self, rule: Scaler, held: int, serving: int) -> int:
+        """One more above `add_at_load`, or when the copies are full. Of those `held`, the ones without which the others
+        would have had more than `load_after_removal` in one of the recent minutes. Without metrics, all of these.
 
-        `held` counts the copies that start or drain too. So a copy that is ready just after a peak still
-        serves, and a draining copy returns to the route when the load does. Full copies get one more than those that
-        are `serving`: the next one only when that one serves too.
+        `held` counts the copies that start or drain too. Full copies get one more than those that are `serving`: the
+        next one only when that one serves too.
         """
-        want = held
-        needed = 0 if self.demand is None else copies_for(self.demand, rule.add_at_load)
+        more = 0 if self.demand is None else copies_for(self.demand, rule.add_at_load)
         if self.full:
-            needed = max(needed, serving + 1)
-        if needed > held:
-            want = needed
-        elif self.highest is not None and self.highest <= rule.load_after_removal * (held - 1):
-            want = held - 1
-        return min(max(want, self.floor, self.at_least), self.ceiling)
+            more = max(more, serving + 1)
+        kept = held if self.highest is None else min(held, copies_for(self.highest, rule.load_after_removal))
+        return min(max(more, kept, self.floor, self.at_least), self.ceiling)
 
-    def why(self, want: int) -> str:
+    def why(self, needed: int) -> str:
         demand, highest = ("unknown" if v is None else f"{v:.2f}" for v in (self.demand, self.highest))
         causes = [self.cause] if self.cause else []
         causes += [f"demand {demand} copies, highest {highest}"]
         causes += ["requests wait in its copies"] if self.full else []
-        return f"{', '.join(causes)}, at least {max(self.floor, self.at_least)}, at most {self.ceiling}, wants {want}"
+        return f"{', '.join(causes)}, at least {max(self.floor, self.at_least)}, at most {self.ceiling}, needs {needed}"
 
 
 def need_of(company: Company, d: ManagedDeployment, past: Past = Past(), recent: Traffic | None = None) -> Need:
-    """A fixed number stays. `auto` follows the traffic of the `recent` minutes, up to the planned copies. Without these
-    minutes, it keeps the copies it has.
+    """A fixed number stays. With `auto`, the traffic of the `recent` minutes says how many of the planned copies are
+    needed. Without these minutes, all that run are.
 
-    All planned copies run while the deployment is new. After that, one that may share a GPU has copies of its own only
-    while it is too busy to share.
+    The planned copies of a new deployment are all needed. After that, one that may share a GPU has copies of its own
+    only while it is too busy to share.
     """
     if d.copies != "auto":
         count = 0 if d.tier == "sleep_group" else d.copies
         return Need(count, count)
-    rule, planned = company.scaler, planned_copies(d)
-    # In a sleep group, no copy is a must: the sleeping ones answer.
-    floor = 0 if d.tier == "sleep_group" else min(max(least_copies(d), past.floor), planned)
+    ceiling = planned_copies(d)
+    # In a sleep group, no copy of its own is a must and none is spare: the sleeping ones answer.
+    asleep = d.tier == "sleep_group"
+    floor = 0 if asleep else min(max(least_copies(d), past.floor), ceiling)
     if past.is_new:
-        return Need(floor, planned, at_least=planned, cause="new, so all planned copies run")
+        cause = "new, so all planned copies are needed"
+        return Need(floor, ceiling, keeps_spares=not asleep, at_least=ceiling, cause=cause)
     if recent is None:
-        return Need(floor, planned)
+        return Need(floor, ceiling, keeps_spares=not asleep)
     at_least, cause = 0, ""
-    if d.tier == "sleep_group":
-        too_busy = too_busy_to_share(recent, d.average_rps, company.placement.idle_share, rule.add_at_load)
+    if asleep:
+        too_busy = too_busy_to_share(recent, company.placement.idle_share)
         if too_busy is None:
-            return Need(floor, planned)
+            return Need(floor, ceiling)
         if not too_busy:
             return Need(0, 0, cause="quiet enough to share a GPU")
         at_least, cause = 1, "too busy to share a GPU"
@@ -88,7 +85,8 @@ def need_of(company: Company, d: ManagedDeployment, past: Past = Past(), recent:
     waited = [wait > long_wait_s(company, d) for wait in recent.wait_s]
     return Need(
         floor,
-        planned,
+        ceiling,
+        not asleep,
         at_least,
         demand=latest[-1] if latest else None,
         highest=None if any(waited) or any(map(math.isnan, demands)) else max(demands),
@@ -97,16 +95,15 @@ def need_of(company: Company, d: ManagedDeployment, past: Past = Past(), recent:
     )
 
 
-def too_busy_to_share(recent: Traffic, average_rps: float, idle_share: float, load: float) -> bool | None:
-    """Was one copy not enough for it, or had it requests in progress for more of the time than a deployment in a sleep
-    group may?
+def too_busy_to_share(recent: Traffic, idle_share: float) -> bool | None:
+    """Had it requests in progress for more of the time than a deployment in a sleep group may?
 
     None: the minutes without data could change the answer.
     """
     minutes = recent.in_progress
     busy, unknown = sum(v > 0 for v in minutes), sum(map(math.isnan, minutes))
     allowed = (1 - idle_share) * len(minutes)
-    if busy > allowed or any(demand > load for demand in recent.demands(average_rps)):
+    if busy > allowed:
         return True
     return False if busy + unknown <= allowed else None
 
@@ -131,22 +128,10 @@ def planned_copies(d: ScaledDeployment) -> int:
 
 
 def measured_floor(d: ScaledDeployment, past: Traffic, load: float) -> int:
-    """Enough for the lowest hour, and enough spare capacity for the fastest rise while a copy starts."""
+    """Enough for the lowest hour: traffic that never gets low has a right to its copies."""
     counts = [least_copies(d)]
     hours = [past.rps[i : i + 60] for i in range(0, len(past.rps), 60)]
     averages = [sum(h) / 60 for h in hours if len(h) == 60 and not any(map(math.isnan, h))]
     if averages:
         counts.append(copies_for(min(averages) / d.average_rps, load))
-    rise = _fastest_rise(past.rps, math.ceil(d.copy_start_s / 60))
-    counts.append(copies_for(rise / d.average_rps, 1 - load))
     return max(counts)
-
-
-def _fastest_rise(rps: Sequence[float], window: int) -> float:
-    rises = (
-        rps[j] - rps[i]
-        for i in range(len(rps))
-        for j in range(i + 1, min(i + window, len(rps) - 1) + 1)
-        if not math.isnan(rps[i]) and not math.isnan(rps[j])
-    )
-    return max(0.0, max(rises, default=0.0))

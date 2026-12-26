@@ -64,7 +64,8 @@ def test_the_teams_with_the_most_unused_gpus_come_first(small, record):
     whole = {"gpu_memory_gb": None}
     records = {
         "planned-well": record("planned-well", team="one", **whole),
-        "planned-badly": record("planned-badly", team="two", may_share=False, **whole),
+        # Nobody else can use the rest of a GPU that `tgs` gave to a copy, so the measured 20 GB do not count:
+        "planned-badly": record("planned-badly", team="two", may_share=False, tier="dedicated", copies=4),
         "slice": record("slice", team="two", tier="warm_slice", slice="2g.20gb", **whole),
         "not-measured": record("not-measured", team="three", **whole),
     }

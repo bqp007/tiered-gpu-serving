@@ -1,13 +1,48 @@
-"""Pretend machines, copies and Traefik: what tgs-machine and HTTP answer in the fleet of the example settings."""
+"""Pretend machines, copies, Traefik and Prometheus: what they answer in the fleet of the example settings."""
 
 import json
+import math
 from datetime import UTC, datetime, timedelta
 
 import yaml
 
 from tgs.commands.files import copy_compose_file, machine_files, version
 from tgs.connections.observer import MachineError
+from tgs.connections.prometheus import PrometheusError
+from tgs.decisions.traffic import Traffic
 from tgs.settings import managed
+
+
+class Metrics:
+    """What Prometheus knows. 6 RPS are one copy's worth of `chat-large`, so its floor is 2."""
+
+    def __init__(self):
+        self.silent = False
+        self.past_silent = False  # it answers only for the recent minutes
+        self.past_rps = 6.0
+        self.new = False  # half of the history is missing
+        self.rps = {"chat-large": 6.0, "chat-small": 1.0}  # now
+        self.busy = {"chat-small": 0}  # of the last 31 minutes, those with a request; None: all are unknown
+        self.days_asked = []
+        self.asked_until = None  # for the recent minutes
+
+    def __call__(self, company, names, start, end):
+        asks_for_past = end - start > timedelta(days=1)
+        if self.silent or asks_for_past and self.past_silent:
+            raise PrometheusError("no answer")
+        if asks_for_past:
+            self.days_asked.append((end - start).days)
+            new = [math.nan] * (60 if self.new else 0)
+            return {name: Traffic(new + [self.past_rps] * 60, [0.0] * 60, [0.0] * 60) for name in names}
+        self.asked_until = end
+        minutes = {name: self.busy.get(name, 31) for name in names if name in self.rps}
+        nothing = [math.nan] * 31
+        return {
+            name: Traffic(nothing, nothing, nothing)
+            if busy is None
+            else Traffic([self.rps[name]] * 31, [1.0] * busy + [0.0] * (31 - busy), nothing)
+            for name, busy in minutes.items()
+        }
 
 
 class World:

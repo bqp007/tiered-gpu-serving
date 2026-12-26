@@ -17,6 +17,10 @@ DEPLOYMENTS = (EXAMPLES / "deployments.example.yaml").read_text()
         ({"scaler": {"add_at_lod": 0.8}}, "add_at_lod"),
         ({"scaler": {"add_at_load": "high"}}, "scaler.add_at_load"),
         ({"machines": {"m": {"address": "m", "gpu_type": "T4", "gpus": 1}}}, "unknown gpu_type"),
+        (
+            {"machines": {"m": {"address": "m", "gpu_type": "A100-80GB", "gpus": 1, "warm_slices": {0: ["7g.80gb"]}}}},
+            "'7g.80gb'. not in the slices of A100-80GB",
+        ),
         ({"router": {"domain": "x"}}, "missing fields"),
         ({"scaler": {"load_after_removal": 0.7}}, "must be under add_at_load"),  # it would add the copy again at once
         ({"sleep_groups": {"small": {"machine": "gpu-z", "gpu": 0, "ram_gb": 9}}}, "unknown machine"),
@@ -51,7 +55,6 @@ def test_a_wrong_company_setting_is_refused_by_name(tmp_path, change, message):
         # `tgs` starts copies only from a record that says all it needs:
         ("docs-search", {"copies": 1}, "missing fields .'tier'"),
         ("chat-large", {"engine": "other"}, "engine: must be one of"),
-        ("chat-large", {"copy_start_s": None}, "missing fields .'copy_start_s'"),
         ("chat-large", {"average_rps": None}, "missing fields .'average_rps'"),
         ("chat-large", {"gpus_per_copy": 8}, "8 x H100-80GB"),
         ("chat-large", {"copies": 1}, "2 when no outage is accepted"),

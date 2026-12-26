@@ -16,10 +16,16 @@ class Command:
         self.world.route_to(self.world.add("gpu-c.internal", ("4",), "chat-small"), deployment="chat-small")
         self.world.in_progress = 0
         self.said, self.waits = [], 0
+        self.while_asking = lambda: None  # what happens before the operator says yes
 
     def run(self, name="chat-small", confirm=True):
         observer = Observer(self.world.ask, self.world.get)
-        remove(self.company, self.records, name, observer, lambda _: confirm, self.said.append, self._wait)
+
+        def answer(_):
+            self.while_asking()
+            return confirm
+
+        remove(self.company, self.records, name, observer, answer, self.said.append, self._wait)
 
     def _wait(self, seconds):
         self.waits += 1
@@ -40,6 +46,23 @@ def test_the_route_goes_first_and_a_copy_ends_its_answers(command):
     command.run()
     assert command.requests == ["unroute chat-small"] * 2 + ["stop chat-small 4"] and command.waits == 3
     assert not any("chat-small" in routes for routes in command.world.routes.values())
+
+
+def test_answers_that_began_after_the_question_or_cannot_be_counted_are_not_cut(command):
+    [url] = command.world.routes["router-1.internal"]["chat-small"]
+
+    def requests_come():
+        command.world.in_progress = 5
+        command.world.silent.add(f"{url}/metrics")
+
+    def wait(seconds, waits=command._wait):
+        waits(seconds)
+        if command.waits == 2:
+            command.world.silent.clear()
+
+    command.while_asking, command._wait = requests_come, wait
+    command.run()
+    assert command.waits == 5 and command.requests[-1] == "stop chat-small 4"
 
 
 def test_an_endless_answer_holds_a_copy_only_as_long_as_the_longest_restart_limit(command):

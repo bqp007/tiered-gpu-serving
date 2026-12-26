@@ -54,7 +54,7 @@ sleep_groups:  # two on two machines hold each other's second copies: a failure 
 # max_restart_limit_s: 300     # the longest `restart_limit_s` that a record may have
 
 # placement:
-#   history_days: 7            # so long, all planned copies of a new deployment run. Also what the report looks back at
+#   history_days: 7            # so long, a new deployment needs all its planned copies. The report looks back as long
 
 scaler:
   mode: dry_run  # pause: the kill switch; dry_run: log only; act: start and stop copies

@@ -11,9 +11,9 @@ from tgs.connections.observer import Observer
 
 @pytest.fixture
 def world(company, deployments):
-    """Two copies of `chat-large` run and serve; `chat-small` sleeps."""
+    """The four planned copies of `chat-large` run and serve; `chat-small` sleeps."""
     world = World(company, deployments)
-    urls = [world.add(f"gpu-{m}.internal") for m in "ab"]
+    urls = [world.add(f"gpu-{m}.internal", (gpu,)) for m in "ab" for gpu in "01"]
     world.route_to(*urls)
     world.up |= set(urls)
     return world

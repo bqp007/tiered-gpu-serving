@@ -5,6 +5,7 @@ import subprocess
 import time
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -83,10 +84,20 @@ class Simulation:
         answers = self.answers(deployment, since)
         return bool(answers) and set(answers) == {200}
 
+    def longest_wait(self, deployment: str, since: float) -> float:
+        """For the first part of an answer."""
+        return max(r["first_s"] for r in self.requests(deployment, since) if r["status"] == 200)
+
     def burst(self, deployment: str, count: int, hold_s: float) -> Counter:
         """So many requests at the same time: status → number of requests."""
         command = ("python3", "/simulation/client.py", deployment, str(count), str(hold_s))
         return Counter(json.loads(self.on("client", *command)))
+
+    def long_answers(self, deployment: str, seconds: int) -> Callable[[], bool]:
+        """Four requests that take so long. Call the result to wait for them: did all four arrive whole?"""
+        answers = ThreadPoolExecutor(1).submit(self.burst, deployment, 4, hold_s=seconds)
+        time.sleep(2)
+        return lambda: answers.result() == {200: 4}
 
     def ask(self, deployment: str) -> int | str:
         [status] = self.burst(deployment, 1, hold_s=0)
@@ -116,6 +127,14 @@ class Simulation:
         servers = services[f"{deployment}-copies"]["loadBalancer"]["servers"]
         return sorted(server["url"].removeprefix("http://") for server in servers)
 
+    def balanced(self, copies: int) -> bool:
+        """So many copies of chat-large run, all of them are in both routes, and they are on both machines."""
+        running = self.running()
+        machines = {place.split(":")[0] for place in running}
+        return (
+            len(running) == copies and self.routed(router="router-1") == self.routed() == running and len(machines) == 2
+        )
+
     def scaler_log(self, since: float) -> list[dict]:
         """What the scaler logged in the rounds after `since`."""
         lines = self.compose("logs", "--no-log-prefix", "--since", str(int(since)), "scaler").splitlines()
@@ -140,3 +159,17 @@ def container(place: str) -> str:
 @pytest.fixture(scope="session")
 def simulation() -> Simulation:
     return Simulation()
+
+
+@pytest.fixture(scope="module")
+def first_settings(simulation):
+    for file in ("company.yaml", "deployments.yaml"):
+        (STATE / "settings" / file).write_text((SIMULATION / "settings" / file).read_text())
+    simulation.copy_files()
+
+
+@pytest.fixture
+def quiet_start(simulation):
+    """Each scenario of chat-large begins with little traffic. What the users saw is checked in each one."""
+    simulation.traffic(chat_large=1)
+    time.sleep(3)

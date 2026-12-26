@@ -4,10 +4,11 @@ This repository raises the utilization of GPUs that serve models for several tea
 whole GPUs for a peak that never comes. Here, each deployment (one team's one model) gets the smallest share of a GPU
 that still meets its latency target, and the GPUs that become free can do other work.
 
-Its team gives the plan: the average traffic, the size of a copy that handles it, and how many times higher the peak
-is. All planned copies run from the first day. After some days of real traffic, the copies that nobody needs leave one
-at a time, and they come back when the traffic does. A model shares a GPU only when its team says so. The report shows
-how little a team uses of the GPUs that it holds.
+**The traffic that a team expects is always honored, and copies give way only when GPUs are short.** Each team gives its
+plan: the average traffic, the size of a copy that handles it, and how many times higher the peak is. All planned copies
+run from the first day. When another deployment needs a GPU and none is free, a copy that its own traffic does not need
+completes its answers and stops. It starts again as soon as a GPU is free. A model shares a GPU only when its team says
+so, and the report shows how little a team uses of the GPUs that it holds.
 
 A deployment is in one of three tiers. Its record in the settings says which. To change the tier, edit the record and
 run `tgs apply`: the change has no downtime. `tgs` is the command of this repository.
@@ -19,7 +20,7 @@ settings and endpoints, and the tests with their results.
 | --- | --- | --- |
 | [Sleep group](gpu-proxy/README.md) | Several vLLM deployments share one GPU. Those in use are awake, the others wait in system RAM and wake for their next request. A second copy in another group answers when the first cannot | Deployments that are idle at least half the time, and whose team lets them share |
 | [Warm slice](docs/warm-slices.md) | A fixed part of a GPU (NVIDIA MIG) with its own memory and compute | Small models that must always answer at once |
-| Dedicated | Whole GPUs, a fixed number of copies or as many as the traffic needs | Everything else |
+| Dedicated | Whole GPUs, for a fixed number of copies or for all planned ones while there are GPUs | Everything else |
 
 ![Clients send requests to Traefik, which passes each one to a sleep group, a warm slice or a dedicated copy. The scaler reads the load from Prometheus, starts and stops copies, and writes the routes.](docs/overview.svg)
 
@@ -32,7 +33,7 @@ Every part is optional, and a deployment takes part only when its team agrees. A
 | --- | --- | --- |
 | [Report](controller/README.md#the-report) | Shows per team the GPUs held and how much of them is used, and suggests a tier per deployment. It changes nothing | Stop running it |
 | [Sleep groups](gpu-proxy/README.md) and [warm slices](docs/warm-slices.md) | As above | Change the tier in the record, then `tgs apply` |
-| [Scaler](controller/README.md#the-scaler) | Each minute, follows the traffic with the number of copies, up to the planned ones. A model that may share has copies of its own only while it is too busy to share | Set `mode: pause`, or `copies` to a number |
+| [Scaler](controller/README.md#the-scaler) | Keeps the planned copies running, and moves GPUs to the deployments whose traffic needs them. A model that may share has copies of its own only while it is too busy to share | Set `mode: pause`, or `copies` to a number |
 
 It is not tied to one GPU type: a type is a name and a memory size in the settings. Sleep groups run on any NVIDIA GPU
 that runs vLLM. Warm slices need a GPU with
@@ -61,8 +62,8 @@ are stand-ins.
 docker compose -f simulation/compose.yaml up --build -d
 ```
 
-Then open <http://localhost:3000/d/tiered-gpu-serving> (user `admin`, password `simulation`), raise the traffic, and
-watch the scaler add copies.
+Then open <http://localhost:3000/d/tiered-gpu-serving> (user `admin`, password `simulation`), raise the traffic of one
+model, and watch the scaler give it the GPUs that another one does not need.
 
 ## Choose a tier
 
@@ -140,8 +141,8 @@ Git ignores your two files. Then [install](docs/install.md) the programs on the 
 
 | Check | What is real in it | Time |
 | --- | --- | --- |
-| 270 fast tests | The rules, and every file and command that they produce | 30 s |
-| 41 tests with real programs | `tgs-gpu` with Go's race detector, Traefik, processes and ports | 5 minutes |
+| 288 fast tests | The rules, and every file and command that they produce | 30 s |
+| 42 tests with real programs | `tgs-gpu` with Go's race detector, Traefik, processes and ports | 5 minutes |
 | [30 scenarios in the simulation](simulation/README.md#the-scenarios) | Docker, SSH, sudo, two Traefik instances, Prometheus, Grafana, and faults on all of them | 1 h 45 min |
 | [GPU benchmark](benchmarks/README.md) | vLLM 0.35.0 with open models on A10, A100 and H100 | 5 to 50 minutes for each program |
 
@@ -150,8 +151,8 @@ and models above 4 billion parameters in a sleep group with the present rules.
 
 ## Limitations
 
-- **vLLM only.** `tgs` starts, puts to sleep, scales and repairs vLLM servers, because it relies on vLLM's sleep mode and
-  metrics. A model on another engine stays on GPUs of its own, run by its team as today. The report can list it.
+- **vLLM only.** `tgs` starts, puts to sleep, scales and repairs vLLM servers, because it relies on vLLM's sleep mode
+  and metrics. A model on another engine stays on GPUs of its own, run by its team as today. The report can list it.
 - **A sleep group protects memory, not speed.** Models that are awake together share the compute of the GPU.
 - **Plain HTTP between the routers and the GPU machines.** This network must be private.
 - **A team's own compose file has no `tgs-gpu` in front.** Its server [checks its own key and has no limit for full
@@ -165,8 +166,8 @@ python3 -m pytest -m 'not integration'  # the fast tests
 ./check.sh                              # before a commit: linters, all but the simulation. Needs Go, Docker
 ```
 
-GitHub runs `check.sh` for each pull request. A change reaches `main` only through a pull request that passes it and that
-the owner approves.
+GitHub runs `check.sh` for each pull request. A change reaches `main` only through a pull request that passes it and
+that the owner approves.
 
 A change keeps these rules:
 
