@@ -25,7 +25,7 @@ DAY = [1.3 - 1.2 * math.cos(2 * math.pi * minute / 1440) for minute in range(144
 
 
 def test_it_shows_what_a_daily_rhythm_would_free(company, chat):
-    past = {"chat": traffic([v * 6 for v in DAY])}
+    past = {"chat": replace(traffic([v * 6 for v in DAY]), wait_s=[60.0] * 1440)}  # in the copies of that time
     result = replay(company, {"chat": chat}, past)["chat"]
     assert (result.floor, max(result.needed), result.over_capacity, result.no_room) == (1, 5, 0, 0)
     assert 2 < sum(result.needed) / 1440 < 3.5

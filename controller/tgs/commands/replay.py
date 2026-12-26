@@ -75,8 +75,10 @@ class Result:
 
 
 def replay(company: Company, deployments: dict[str, ScaledDeployment], past: dict[str, Traffic]) -> dict[str, Result]:
-    """The first days of a deployment, in which all planned copies run, are over here."""
+    """The first days of a deployment, in which all planned copies run, are over here. Past waiting does not count: it
+    depends on the copies of that time."""
     rule = company.scaler
+    past = {name: replace(traffic, wait_s=[math.nan] * len(traffic.rps)) for name, traffic in past.items()}
     results = {n: Result(measured_floor(deployments[n], past[n], rule.add_at_load)) for n in past}
     demands = {name: traffic.demands(deployments[name].average_rps) for name, traffic in past.items()}
 
