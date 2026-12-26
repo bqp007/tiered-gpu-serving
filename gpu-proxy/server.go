@@ -249,21 +249,33 @@ func (s *server) produced() string {
 // which they came, so that is the number of those that wait, times the seconds between two answers that end.
 type backlog struct {
 	began time.Time // when no request waited for the last time
-	ended float64   // the answers that had ended by then
+	past  []progress
 }
+
+// progress is the number of answers that had ended at a time.
+type progress struct {
+	at    time.Time
+	ended float64
+}
+
+const speedOver = time.Minute // the speed of the answers is measured over the last minute, because it changes
 
 // wait is 0 until requests have waited for as long as the `limit` without a break: a shorter queue is a burst, which
 // ends by itself, and says little about the speed of the answers.
 func (b *backlog) wait(page string, limit time.Duration) time.Duration {
-	waiting, ended := total(page, "vllm:num_requests_waiting"), total(page, "vllm:request_success_total")
+	waiting, now := total(page, "vllm:num_requests_waiting"), progress{time.Now(), total(page, "vllm:request_success_total")}
 	if waiting == 0 || b.began.IsZero() {
-		*b = backlog{time.Now(), ended}
+		*b = backlog{began: now.at}
 	}
-	lasts := time.Since(b.began)
-	if lasts < limit {
+	b.past = append(b.past, now)
+	for now.at.Sub(b.past[0].at) > speedOver {
+		b.past = b.past[1:]
+	}
+	if now.at.Sub(b.began) < limit {
 		return 0
 	}
-	return seconds(waiting * lasts.Seconds() / max(1, ended-b.ended))
+	first := b.past[0]
+	return seconds(waiting * now.at.Sub(first.at).Seconds() / max(1, now.ended-first.ended))
 }
 
 // total adds up the series of one metric.
