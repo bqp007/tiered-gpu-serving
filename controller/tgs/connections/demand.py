@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 
-from ..decisions.copies import Need, Past, measured_floor, need_of
+from ..decisions.copies import Need, Past, measured_floor, need_of, recent_minutes
 from ..decisions.traffic import Traffic
 from ..settings import Company, Deployment, ManagedDeployment, ScaledDeployment, managed, scaled
 from . import prometheus
@@ -37,7 +37,7 @@ class Demand:
         deployments = managed(records)
         recent: dict[str, Traffic] = {}
         try:
-            start = now - timedelta(minutes=company.scaler.remove_after_minutes)
+            start = now - timedelta(minutes=recent_minutes(company.scaler))
             recent = self._read_traffic(company, deployments, start, now)
         except prometheus.PrometheusError as failure:
             error = str(failure)

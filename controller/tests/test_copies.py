@@ -53,9 +53,14 @@ def test_all_planned_copies_of_a_new_deployment_run_whatever_its_traffic(company
     assert need.floor == (2 if name == "chat-large" else 0)  # only the floor keeps other GPUs free
 
 
-BUSY = Traffic([1] * 31, [*[2] * 16, *[0] * 15], [GAP] * 31)
-QUIET = Traffic([1] * 31, [*[2] * 15, *[0] * 16], [GAP] * 31)
-PEAK = Traffic([*[1] * 30, 5], BUSY.in_progress, [GAP] * 31)  # one copy serves 4 RPS
+def busy_from(minute, minutes):
+    return Traffic([1] * 61, [2 if minute <= m < minute + minutes else 0 for m in range(61)], [GAP] * 61)
+
+
+BUSY = busy_from(30, 16)  # of the last 31 minutes, more than half
+QUIET = busy_from(30, 15)
+QUIET_SINCE_A_MINUTE = busy_from(29, 16)
+PEAK = replace(BUSY, rps=[*[1] * 60, 5])  # one copy serves 4 RPS
 SHORT_PEAK = replace(PEAK, in_progress=QUIET.in_progress)
 
 
@@ -64,6 +69,8 @@ SHORT_PEAK = replace(PEAK, in_progress=QUIET.in_progress)
     [
         ("auto", BUSY, 0, 1),
         ("auto", QUIET, 1, 0),
+        ("auto", QUIET_SINCE_A_MINUTE, 1, 1),  # near the limit, it would start and stop a copy all the time
+        ("auto", QUIET_SINCE_A_MINUTE, 0, 0),
         ("auto", PEAK, 0, 2),
         ("auto", PEAK, 2, 2),
         ("auto", SHORT_PEAK, 0, 0),  # its sleeping copies answer

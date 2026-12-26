@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 from ..connections import prometheus, routes
-from ..decisions.copies import Need, Past, measured_floor, need_of
+from ..decisions.copies import Need, Past, measured_floor, need_of, recent_minutes
 from ..decisions.decide import Plan, decide
 from ..decisions.traffic import MINUTES_A_DAY, Traffic
 from ..fleet import Action, Copy, Fleet, Route, SetRoute, Start, free_devices
@@ -82,7 +82,7 @@ def replay(company: Company, deployments: dict[str, ScaledDeployment], past: dic
 
     def needs(minute: int | None = None) -> dict[str, Need]:
         """As the scaler finds them in that minute; without one, as if it had no metrics."""
-        recent = {} if minute is None else {n: t.until(minute, rule.remove_after_minutes) for n, t in past.items()}
+        recent = {} if minute is None else {n: t.until(minute, recent_minutes(rule)) for n, t in past.items()}
         return {n: need_of(company, d, Past(results[n].floor), recent.get(n)) for n, d in deployments.items()}
 
     fleet = SimulatedFleet(company, deployments)
@@ -90,7 +90,7 @@ def replay(company: Company, deployments: dict[str, ScaledDeployment], past: dic
     # Before the clock runs, the copies start: one action in each minute at least, then the last copy and its route.
     for _ in range(sum(need.ceiling for need in needs().values()) + math.ceil(longest_start) + 2):
         fleet.step(needs())
-    for minute in range(rule.remove_after_minutes, max(map(len, demands.values()))):  # the first look back is whole
+    for minute in range(recent_minutes(rule), max(map(len, demands.values()))):  # the first look back is whole
         plan = fleet.step(needs(minute))
         started = Counter(action.deployment for action in plan.actions if isinstance(action, Start))
         for name, result in results.items():
