@@ -77,22 +77,22 @@ Ask in this order:
 
 ## What sharing costs
 
-Four open models from 0.6 to 4 billion parameters shared one A100 with 80 GB, in two sleep groups with half of the GPU
-each. A group has room for 32 GB of awake models, and the four need 43 GB. The traffic is synthetic.
-[All results](benchmarks/README.md).
+Seven open models from 0.6 to 35 billion parameters shared two A100 with 80 GB, one sleep group on each. A GPU has room
+for 66 GB of awake models, and the seven need 134 GB. The traffic is synthetic. [All results](benchmarks/README.md).
 
-| 100 seconds each | Light traffic | Heavy traffic | Light, one group lost | All busy, one group lost |
+| 330 seconds each | Light traffic | Heavy traffic | Light, on one GPU | All busy, on one GPU |
 | --- | --- | --- | --- | --- |
-| Requests | 133 | 201 | 133 | 800 |
-| Refused or failed | 0 | 0 | 0 | 0 |
-| Wait for the first token: median | 0.02 s | 0.04 s | 0.02 s | 0.73 s |
-| 95th percentile | 0.04 s | 0.07 s | 0.05 s | 2.56 s |
-| Longest | 0.05 s | 0.90 s | 1.01 s | 3.64 s |
+| Requests | 937 | 1,259 | 937 | 4,618 |
+| Refused or failed | 0 | 0 | 0 | 167 |
+| Wait for the first token: median | 0.02 s | 0.04 s | 0.03 s | 3.5 s |
+| 95th percentile | 0.09 s | 0.10 s | 4.1 s | 46 s |
+| Longest | 4.2 s | 0.2 s | 9.0 s | 122 s |
 
-In the first three runs, three of the four models got requests, and only two requests had to wait for a wake. In the
-third one, a group was lost for 38 seconds, in which only a model of the other group got requests. The last run is the
-hard case: every model got two requests per second, so busy models paused 90 times, and a running answer stopped for up
-to 3.2 s.
+In the first three runs, six of the seven models got requests. The last two have only one GPU, as after the loss of the
+other one. The last run is a limit test: every model got two requests per second without a break. Six models waited 12 s
+at most. The 26B model got more than it could answer, and its requests queued inside its server for up to 122 s.
+
+The faults were tested with four models up to 4B, in two groups on one A100.
 
 | Fault, at two requests per second | Requests that failed | Longest wait | The copy answers again after |
 | --- | --- | --- | --- |
@@ -141,13 +141,14 @@ Git ignores your two files. Then [install](docs/install.md) the programs on the 
 
 | Check | What is real in it | Time |
 | --- | --- | --- |
-| 303 fast tests | The rules, and every file and command that they produce | 30 s |
-| 43 tests with real programs | `tgs-gpu` with Go's race detector, Traefik, processes and ports | 5 minutes |
+| 307 fast tests | The rules, and every file and command that they produce | 30 s |
+| 44 tests with real programs | `tgs-gpu` with Go's race detector, Traefik, processes and ports | 5 minutes |
 | [30 scenarios in the simulation](simulation/README.md#the-scenarios) | Docker, SSH, sudo, two Traefik instances, Prometheus, Grafana, and faults on all of them | 1 hour |
 | [GPU benchmark](benchmarks/README.md) | vLLM 0.35.0 with open models on A10, A100 and H100 | 5 to 50 minutes for each program |
 
-Not tested: warm slices on a real GPU, the scaler with real models, two GPU machines with a real network between them,
-and models above 4 billion parameters in a sleep group with the present rules.
+Not tested: warm slices on a real GPU, the scaler with real models, and two GPU machines with a real network between
+them. The loss of a GPU under traffic is not repeated with models above 4 billion parameters: in the only run, 67 of 937
+requests failed because of a fault in `tgs-gpu` that is corrected now.
 
 ## Limitations
 

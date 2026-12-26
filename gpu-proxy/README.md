@@ -13,7 +13,8 @@ In both cases it checks the key of each request, and passes it on only to the mo
 **Its promise: a request does not wait longer than its team accepts, or gets an error that says what to do.** The limit
 is `accepted_wait_s` in the deployment's record, 10 s when left out:
 
-- In a sleep group, it limits the wait for a turn on the GPU. A wake alone takes about a second.
+- In a sleep group, it limits the wait for a turn on the GPU, not a queue inside vLLM. A wake takes 0.1 to 1.7 s alone on
+  the GPU, and took up to 4.2 s beside other models.
 - In a copy with a GPU of its own, it limits the queue inside vLLM. A request that would wait there longer gets HTTP 429
   at once. The wait follows from the requests before it, how many run at the same time, and how long the answers of the
   last minute ran.
@@ -80,14 +81,16 @@ A member stays awake until another one needs its memory. The members that are aw
 
 Two limits of a pause. An answer that was paused usually continues with other words, as vLLM's answers can also differ
 between two runs with other requests beside them. And a client with a time limit between two tokens needs one above the
-length of a pause: up to 3.2 s in our test with four small models, more with larger ones.
+length of a pause: up to 7 s in our test with seven models and light traffic on one GPU, and up to 31 s when all of them
+were busy.
 
 When the group cannot answer in time, it tells the router whether to ask the other copy. The
 [reference](https://bqp007.github.io/tiered-gpu-serving/#r-group) lists its answers and time limits.
 
 An answer that has begun cannot move to another copy: it ends when its server fails. Each copy counts the wait limit
 from the moment it gets the request. So a request that waits at one copy and is then passed on can wait longer than one
-limit.
+limit. The limit covers only the wait for a turn. A member that gets more requests than it can answer also queues them
+inside vLLM, without a limit: it needs its own GPU.
 
 ## The restart limit
 
