@@ -135,7 +135,7 @@ def _container(company: Company, devices: str, port: str) -> dict:
 def _group_settings(company: Company, name: str, deployments: dict[str, Deployment]) -> dict:
     members = [
         _member(company, d, _sleep_flags(d, company.gpu_memory_gb(name)))
-        | {"memory_mb": round(d.awake_memory_gb * 1000)}
+        | {"memory_mb": round(d.awake_memory_gb * 1000), "main": d.tier == "sleep_group" and d.sleep_groups[0] == name}
         for d in members_of(name, deployments)
     ]
     return {"room_mb": round(room_gb(company, name, deployments) * 1000), "members": members}

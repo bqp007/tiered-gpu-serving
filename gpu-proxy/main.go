@@ -38,6 +38,7 @@ type MemberConfig struct {
 	RestartLimitS float64  `json:"restart_limit_s"` // for the answers in progress, when the server has to stop
 	Alone         bool     `json:"alone"`           // it has the GPU to itself, and never sleeps
 	MemoryMB      int      `json:"memory_mb"`       // held while awake; only in a sleep group
+	Main          bool     `json:"main"`            // the router asks this copy first; only in a sleep group
 }
 
 type WarmUp struct {

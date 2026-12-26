@@ -79,6 +79,12 @@ other member is restarted, and all keys stay.
 
 A member stays awake until another one needs its memory. The members that are awake always fit the GPU.
 
+The router asks the main copy of a deployment first, so that one should be awake before its next request. When nobody
+waits and no second copy had a request in the last 15 s, main copies wake without a request, in free room or in that of
+the second copies. The one used last comes first. This helps when the main copies of a group fit on its GPU together, so
+choose the groups that way. While a main copy is away for longer, it has a price: a second copy with less than one
+request in 15 s wakes again for each of them.
+
 Two limits of a pause. An answer that was paused usually continues with other words, as vLLM's answers can also differ
 between two runs with other requests beside them. And a client with a time limit between two tokens needs one above the
 length of a pause: up to 7 s in our test with seven models and light traffic on one GPU, and up to 31 s when all of them
