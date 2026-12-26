@@ -310,6 +310,19 @@ def test_a_server_that_stays_frozen_is_replaced(group):
     assert group.wait_ready(A).ask(A) == 200
 
 
+def test_a_frozen_server_ends_at_once_when_another_model_needs_its_room(group, background):
+    group.make_room_for_one()
+    begun = background(group.ask, A, 20, stream=True)
+    time.sleep(0.5)
+    (group.folder / f"{A}.frozen").touch()
+    assert group.ask(B) == 200  # A pauses for it, and then holds the room without progress
+    time.sleep(1)
+    status, took = group.timed(B)
+    assert status == 200 and took < 5
+    with pytest.raises(http.client.IncompleteRead):
+        begun.result()
+
+
 def test_a_long_answer_is_not_taken_for_frozen(group):
     assert group.ask(A, hold_s=16) == 200
 
