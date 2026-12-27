@@ -80,13 +80,17 @@ Ask in this order:
 Seven open models from 0.6 to 35 billion parameters shared two A100 with 80 GB, one sleep group on each. A GPU has room
 for 66 GB of awake models, and the seven need 134 GB. The traffic is synthetic. [All results](benchmarks/README.md).
 
-| 330 seconds each | Light traffic | Heavy traffic | Light, on one GPU | All busy, on one GPU |
+| 330 seconds each | Both GPUs, light traffic | Both GPUs, heavy traffic | One GPU, light traffic | One GPU, all seven busy |
 | --- | --- | --- | --- | --- |
 | Requests | 937 | 1,259 | 937 | 4,618 |
 | Refused or failed | 0 | 0 | 0 | 167 |
 | Wait for the first token: median | 0.02 s | 0.04 s | 0.03 s | 3.5 s |
 | 95th percentile | 0.09 s | 0.10 s | 4.1 s | 46 s |
-| Longest | 4.2 s | 0.2 s | 9.0 s | 122 s |
+| Longest, and what it was for | 4.2 s, a wake | 0.2 s, nothing | 9.0 s, a turn | 122 s, the model's own queue |
+
+A request for an awake model starts at once. With both GPUs, a request waits only when its model is asleep: in the
+light run, two wakes of the two largest models delayed four requests, and in the heavy run no request came for a
+sleeping model. With one GPU, more models are busy than fit on it together, so they take turns.
 
 In the first three runs, six of the seven models got requests. The last two have only one GPU, as after the loss of the
 other one. The last run is a limit test: every model got two requests per second without a break. Six models waited 12 s
