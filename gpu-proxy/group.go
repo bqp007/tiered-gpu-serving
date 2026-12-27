@@ -26,7 +26,7 @@ const (
 var (
 	errNotReady = errors.New("a load from disk is in the way: ask another copy")
 	errNotFree  = errors.New("no free room on the GPU now: ask another copy")
-	errNoRoom   = errors.New("no room within the wait limit")
+	errNoRoom   = errors.New("no room within the accepted wait")
 )
 
 // Group runs the members, and does what decide.go says. All fields, and those of its members, belong to mu.
@@ -57,20 +57,24 @@ type Member struct {
 // turn is a request that waits for an awake member, or a member that needs the GPU itself: to load, or to go on with
 // its paused requests.
 type turn struct {
-	member *Member
-	came   time.Time
-	result chan error // of a request
-	ifFree bool       // only if no busy member has to pause for it, and no other member waits before it
+	member   *Member
+	came     time.Time
+	waitEnds time.Time  // of a request: its accepted wait is over
+	result   chan error // of a request
+	ifFree   bool       // only if no busy member has to pause for it, and no other member waits before it
 
-	// Set when a request is let in: the server to ask, and what ends when that server freezes.
-	server *server
-	frozen context.Context
+	// Set when a request is let in: the server to ask, what ends when that server freezes, and what ends when the
+	// request has waited too long: see refuseLate.
+	server  *server
+	frozen  context.Context
+	late    context.Context
+	tooLate context.CancelFunc
 }
 
-func (m *Member) busy() bool { return m.server != nil && m.server.requests > 0 }
+func (m *Member) busy() bool { return m.server != nil && len(m.server.inside) > 0 }
 
 // full says whether a new request would wait too long inside vLLM. In a sleep group, requests also wait during a pause,
-// so there it is never true.
+// so there it is never true: see refuseLate.
 func (m *Member) full() bool {
 	return m.Alone && m.server != nil && m.server.wait > seconds(m.WaitS)
 }
@@ -173,12 +177,12 @@ func (g *Group) Enter(ctx context.Context, m *Member, ifFree bool) (*turn, error
 	if m.server != nil {
 		m.server.wait += m.server.each // until vLLM counts it
 	}
+	t.waitEnds = t.came.Add(seconds(m.WaitS))
 	g.queue = append(g.queue, t)
 	g.plan()
-	limit := seconds(m.WaitS)
 	g.mu.Unlock()
 
-	ctx, cancel := context.WithTimeoutCause(ctx, limit, errNoRoom)
+	ctx, cancel := context.WithDeadlineCause(ctx, t.waitEnds, errNoRoom)
 	defer cancel()
 	var err error
 	select {
@@ -198,10 +202,14 @@ func (g *Group) Enter(ctx context.Context, m *Member, ifFree bool) (*turn, error
 	return t, err
 }
 
-func (g *Group) Leave(t *turn) {
+// Leave ends a request. `refused` says that its accepted wait ended inside vLLM, before its answer began.
+func (g *Group) Leave(t *turn, refused bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	t.server.requests--
+	t.server.inside = slices.DeleteFunc(t.server.inside, func(other *turn) bool { return other == t })
+	if refused {
+		t.member.counts.refused++
+	}
 	if m := t.member; m.server == t.server { // else the member has a new server already
 		m.used = time.Now()
 		if m.retired && !m.busy() {
@@ -260,7 +268,7 @@ func (m *Member) seat() *seat {
 		used: m.used, stayFrom: m.stayFrom, swap: m.slept + m.woke,
 	}
 	if m.server != nil {
-		s.requests, s.frozen = m.server.requests, m.server.frozen.Err() != nil
+		s.requests, s.frozen = len(m.server.inside), m.server.frozen.Err() != nil
 	}
 	return s
 }
@@ -269,9 +277,10 @@ func (g *Group) carryOut(s step) {
 	m := s.member
 	switch s.do {
 	case endTurn:
-		if s.err == nil {
-			m.server.requests++
-			s.turn.server, s.turn.frozen = m.server, m.server.frozen
+		if t := s.turn; s.err == nil {
+			t.server, t.frozen = m.server, m.server.frozen
+			t.late, t.tooLate = context.WithCancel(context.Background())
+			m.server.inside = append(m.server.inside, t)
 		}
 		s.turn.result <- s.err
 	case pause:
@@ -378,26 +387,32 @@ func (g *Group) awaitProgress(m *Member, s *server, began time.Time) {
 
 // watch returns when the server has ended. When an awake server has requests but makes no progress, it first gives up
 // the waiting ones, so that another copy can answer them. It ends the server later, or now if others need its room.
+// Each second in which the server does what it owes, the requests that have waited too long are refused.
 func (g *Group) watch(m *Member, s *server) {
 	var page string
 	var queue backlog
 	changed, tested := time.Now(), false
 	for !s.ended() {
 		g.mu.Lock()
-		owesProgress := s.requests > 0 && (m.state == awake || m.state == leaving) || s.frozen.Err() != nil
+		owesProgress := len(s.inside) > 0 && (m.state == awake || m.state == leaving) || s.frozen.Err() != nil
 		if !owesProgress {
 			s.wait, s.each = 0, 0
 		}
 		g.mu.Unlock()
+		doesWhatItOwes := !owesProgress
 		if !owesProgress {
-			changed, tested = time.Now(), false
+			page, changed, tested = "", time.Now(), false
 		} else if now := s.metrics(ofEngine); now != "" {
 			if now != page {
+				doesWhatItOwes = page != "" // progress since the last look: the first page only says where it starts
 				page, changed, tested = now, time.Now(), false
 			}
 			g.mu.Lock()
 			s.wait, s.each = queue.look(now)
 			g.mu.Unlock()
+		}
+		if doesWhatItOwes {
+			g.refuseLate(m, s)
 		}
 		silent := time.Since(changed)
 		if silent > testAfter && !tested {
@@ -416,6 +431,26 @@ func (g *Group) watch(m *Member, s *server) {
 		select {
 		case <-s.done:
 		case <-time.After(time.Second):
+		}
+	}
+}
+
+// refuseLate ends the wait of the requests inside a server whose accepted wait is over. serve then refuses those that
+// are streams and have not begun: they wait for the requests before them, or for the end of a pause. A copy with the
+// GPU to itself is left out: when it is full, it refuses a request before it waits.
+//
+// watch calls it only for a server that does what it owes: it pauses, or it has made progress since the last look. An
+// awake one that makes no progress keeps its requests until it counts as frozen, so that the router can ask the second
+// copy.
+func (g *Group) refuseLate(m *Member, s *server) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if m.Alone {
+		return
+	}
+	for _, t := range s.inside {
+		if time.Now().After(t.waitEnds) {
+			t.tooLate()
 		}
 	}
 }

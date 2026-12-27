@@ -273,6 +273,28 @@ def test_a_request_without_room_is_refused_after_its_whole_wait(start, backgroun
     assert status == 429 and 0.9 < took < 1.4 and held.result() == 200
 
 
+def test_a_stream_is_refused_when_it_has_not_begun_at_the_end_of_its_wait_and_goes_on_when_it_has(start):
+    group = start(wait_s=2).wait_ready()
+    group.write(MEMBERS, a={"serving_flags": ("--max-num-seqs", "1")})  # its vLLM runs one request, the others wait
+    group.wait(lambda: group.names(A).count("started") == 2)
+    assert group.wait_ready(A).ask(A) == 200  # awake
+    connection = http.client.HTTPConnection("127.0.0.1", group.port)
+    body = json.dumps({"model": A, "stream": True, "hold_s": 6})
+    connection.request("POST", "/v1/completions", body, {"Authorization": f"Bearer sk-{A}"})
+    begun = connection.getresponse()  # with its first part: it runs for 6 s, three times its wait
+    status, took = group.timed(A, stream=True)  # waits inside vLLM for the first one
+    assert status == 429 and took >= 2
+    assert f'tgs_gpu_refused_total{{model_name="{A}"}} 1' in group.metrics()
+    assert begun.status == 200 and begun.read().count(b"data: ") == 21  # all 20 parts, and the end
+
+
+def test_a_frozen_server_keeps_a_stream_whose_wait_is_over_so_that_the_router_asks_the_other_copy(start):
+    group = start(wait_s=3).wait_ready()
+    assert group.ask(A) == 200  # awake
+    (group.folder / f"{A}.frozen").touch()
+    assert group.ask(A, stream=True) == 502  # after 4 s without progress, and not 429 after 3 s
+
+
 def test_three_busy_members_share_the_gpu_and_every_answer_ends(start, background):
     """Each answer needs 2 s of the GPU, and vLLM computes its context again after each pause."""
     group = start(FAKE_SLEEP_S="0.1", FAKE_RESUME_S="0.4").wait_ready()
@@ -474,6 +496,12 @@ def test_a_full_copy_refuses_a_request_at_once_when_it_would_wait_longer_than_th
     assert max(took for status, took in answers if status == 429) < 0.5
     assert max(took for status, took in answers if status == 200) < 4 + 0.5 + 1  # its run, and a look each second
     group.wait(lambda: group.ask("own") == 200, 5)
+
+
+def test_a_copy_with_the_gpu_to_itself_lets_a_stream_that_it_took_wait_for_its_place(own, background):
+    group = own(accepted_wait_s=1)
+    streams = [background(group.ask, "own", 3, stream=True) for _ in range(3)]  # the third one waits for 3 s
+    assert [stream.result() for stream in streams] == [200] * 3
 
 
 def test_a_key_opens_one_member_and_no_operator_calls(group):

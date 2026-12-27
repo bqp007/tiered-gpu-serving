@@ -1,8 +1,9 @@
 // tgs-gpu runs the vLLM servers of one GPU, its members. One member has the GPU to itself. Several take turns: those in
 // use are awake, the others sleep in system RAM.
 //
-// Its promise: a request reaches an awake member within the wait limit, or gets an error that says what to do.
-// HTTP 503 comes at once: ask another copy. HTTP 429 says that the wait would be, or was, longer than the limit.
+// Its promise: a request reaches an awake member within the accepted wait, or gets an error that says what to do.
+// HTTP 503 comes at once: ask another copy. HTTP 429 says that the wait would be, or was, longer than the team accepts.
+// In a sleep group, the accepted wait of a stream also counts inside vLLM, until its first part: see refuseLate.
 package main
 
 import (
@@ -34,7 +35,7 @@ type MemberConfig struct {
 	Command       []string `json:"command"` // starts vLLM; the port is added
 	WarmUp        WarmUp   `json:"warm_up"`
 	StartS        float64  `json:"start_s"`         // a server that does not answer by then is started again
-	WaitS         float64  `json:"wait_s"`          // longest wait of a request, for the GPU or inside a full server
+	WaitS         float64  `json:"wait_s"`          // longest wait of a request, for the GPU and inside its server
 	RestartLimitS float64  `json:"restart_limit_s"` // for the answers in progress, when the server has to stop
 	Alone         bool     `json:"alone"`           // it has the GPU to itself, and never sleeps
 	MemoryMB      int      `json:"memory_mb"`       // held while awake; only in a sleep group
@@ -135,12 +136,13 @@ func handler(group *Group) http.Handler {
 			if errors.Is(err, errNoRoom) {
 				status = http.StatusTooManyRequests
 			}
-			w.Header().Set("Retry-After", "5")
+			w.Header().Set("Retry-After", retryAfter)
 			http.Error(w, err.Error(), status)
 			return
 		}
-		defer group.Leave(turn)
-		turn.server.serve(w, r, turn.frozen)
+		refused := false
+		defer func() { group.Leave(turn, refused) }()
+		refused = turn.server.serve(w, r, turn.frozen, turn.late)
 	})
 	return mux
 }

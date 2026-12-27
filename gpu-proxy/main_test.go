@@ -27,7 +27,7 @@ func TestABusyMemberLeavesWhenItsStayEndsDuringAPlan(t *testing.T) {
 	groups := make([]*Group, 2000)
 	for i := range groups {
 		busy := &Member{MemberConfig: MemberConfig{MemoryMB: 1}, state: awake, server: endedServer(), slept: time.Second}
-		busy.server.requests = 1
+		busy.server.inside = []*turn{{}}
 		waiting := &Member{MemberConfig: MemberConfig{MemoryMB: 1}, state: asleep, server: endedServer()}
 		g := &Group{roomMB: 1, members: []*Member{busy, waiting}}
 		g.queue = []*turn{{member: waiting, came: time.Now(), result: make(chan error, 1)}}
@@ -78,7 +78,7 @@ func TestAnAnswerIsWholeWhenItBeginsBeforeTheEndOfTheRequestIsRead(t *testing.T)
 	s.proxy = httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) }, FlushInterval: -1}
 	router := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = &lateEnd{ReadCloser: r.Body}
-		s.serve(w, r, s.frozen)
+		s.serve(w, r, s.frozen, context.Background())
 	}))
 	defer router.Close()
 
@@ -117,7 +117,8 @@ func TestARequestWithoutAnAnswerLeavesNothingInMemory(t *testing.T) {
 	content := new([1024]byte)
 	kept := weak.Make(content)
 	ctx := context.WithValue(context.Background(), t, content)
-	s.serve(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "POST", "/v1/completions", nil), s.frozen)
+	request := httptest.NewRequestWithContext(ctx, "POST", "/v1/completions", nil)
+	s.serve(httptest.NewRecorder(), request, s.frozen, context.Background())
 	for end := time.Now().Add(2 * time.Second); kept.Value() != nil; runtime.GC() {
 		if time.Now().After(end) {
 			t.Fatal("the server keeps the request")
