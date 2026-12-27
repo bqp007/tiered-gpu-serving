@@ -94,7 +94,9 @@ sleeping model. With one GPU, more models are busy than fit on it together, so t
 
 In the first three runs, six of the seven models got requests. The last two have only one GPU, as after the loss of the
 other one. The last run is a limit test: every model got two requests per second without a break. Six models waited 12 s
-at most. The 26B model got more than it could answer, and its requests queued inside its server for up to 122 s.
+at most. The 26B model got more than it could answer, and its requests queued inside its server for up to 122 s. Since
+this run, `tgs-gpu` refuses a stream that has no first part when its accepted wait is over. That is not yet measured on
+a GPU.
 
 The faults were tested with four models up to 4B, in two groups on one A100.
 

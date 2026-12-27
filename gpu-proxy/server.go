@@ -30,6 +30,8 @@ const (
 	testAfter   = 2 * time.Second
 	frozenAfter = 4 * time.Second
 	killAfter   = 10 * time.Second // also after a sleep or a wake that takes so long
+
+	retryAfter = "5" // seconds: the Retry-After of a request that got 429 or 503 from tgs-gpu
 )
 
 // vLLM's answer to a sleep that moved everything, when another server on the GPU took memory in the meantime: vLLM
@@ -48,11 +50,11 @@ type server struct {
 	done   chan struct{} // closed when all its processes have ended
 
 	// Group.mu guards these.
-	requests int             // in progress
-	wait     time.Duration   // of a new request inside vLLM, before it runs
-	each     time.Duration   // how much longer the one after it waits
-	frozen   context.Context // ends when the server freezes; a new one follows when it goes on
-	giveUp   context.CancelFunc
+	inside []*turn         // its requests in progress
+	wait   time.Duration   // of a new request inside vLLM, before it runs
+	each   time.Duration   // how much longer the one after it waits
+	frozen context.Context // ends when the server freezes; a new one follows when it goes on
+	giveUp context.CancelFunc
 }
 
 func launch(member MemberConfig) (*server, error) {
@@ -84,7 +86,12 @@ func launch(member MemberConfig) (*server, error) {
 			FlushInterval: -1, // each token at once
 			Transport:     transport,
 			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-				http.Error(w, cmp.Or(context.Cause(r.Context()), err).Error(), http.StatusBadGateway)
+				err, status := cmp.Or(context.Cause(r.Context()), err), http.StatusBadGateway
+				if errors.Is(err, errNoRoom) {
+					status = http.StatusTooManyRequests
+					w.Header().Set("Retry-After", retryAfter)
+				}
+				http.Error(w, err.Error(), status)
 			},
 		},
 	}
@@ -101,8 +108,8 @@ func launch(member MemberConfig) (*server, error) {
 }
 
 // serve passes a request on. Until its answer has begun, the request fails when the server freezes, so that the router
-// can ask the second copy.
-func (s *server) serve(w http.ResponseWriter, r *http.Request, frozen context.Context) {
+// can ask the second copy. And a stream is refused when `late` ends: serve says whether that happened.
+func (s *server) serve(w http.ResponseWriter, r *http.Request, frozen, late context.Context) bool {
 	// Else Go closes the request when the answer begins. If the proxy has not read the end of the request by then, it
 	// closes the connection to vLLM, which cuts the answer.
 	http.NewResponseController(w).EnableFullDuplex()
@@ -112,7 +119,7 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, frozen context.Co
 	defer stop() // for a request that ends before its answer begins
 	proxy := s.proxy
 	proxy.ModifyResponse = func(answer *http.Response) error {
-		if err := awaitFirstPart(answer); err != nil {
+		if err := awaitStream(answer, late, cancel); err != nil {
 			return err
 		}
 		if !stop() {
@@ -121,6 +128,22 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, frozen context.Co
 		return nil
 	}
 	proxy.ServeHTTP(w, r.WithContext(ctx))
+	return errors.Is(context.Cause(ctx), errNoRoom)
+}
+
+// awaitStream returns when a stream has begun. When `late` ends before, `refuse` ends its request: vLLM puts no limit
+// on the requests that wait inside it. Another answer has begun already: its status comes when it is complete.
+func awaitStream(answer *http.Response, late context.Context, refuse context.CancelCauseFunc) error {
+	if !strings.HasPrefix(answer.Header.Get("Content-Type"), "text/event-stream") {
+		return nil
+	}
+	inTime := context.AfterFunc(late, func() { refuse(errNoRoom) })
+	err := awaitFirstPart(answer)
+	if !inTime() {
+		refuse(errNoRoom) // AfterFunc may not have done it yet
+		return errNoRoom
+	}
+	return err
 }
 
 const failedStream = `data: {"error"` // the first part, when vLLM's engine fails before the first token
@@ -128,9 +151,6 @@ const failedStream = `data: {"error"` // the first part, when vLLM's engine fail
 // awaitFirstPart holds the status of a stream back until the answer has begun: vLLM sends the 200 before the first
 // token. If it fails in between, the client gets 502, and the router can still ask the second copy.
 func awaitFirstPart(answer *http.Response) error {
-	if !strings.HasPrefix(answer.Header.Get("Content-Type"), "text/event-stream") {
-		return nil
-	}
 	body := bufio.NewReader(answer.Body)
 	first, err := body.Peek(len(failedStream))
 	if err != nil && err != io.EOF {

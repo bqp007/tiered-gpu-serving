@@ -23,7 +23,7 @@ deployments:
     # Its team also decides these four:
     may_share: true             # a GPU with models of other teams, while this one is mostly idle. Left out: never
     outage_accepted: true       # after a failure, requests may wait for the wake of its second copy
-    accepted_wait_s: 5          # longest wait of a request for the GPU, before it gets 429. 10 when left out
+    accepted_wait_s: 5          # longest wait of a request, before it gets 429. 10 when left out
     restart_limit_s: 30         # for answers in progress when a server restarts, before they are cut. 60 when left out
     warm_up: {path: /v1/rerank, body: {query: warm up, documents: [warm up]}}  # left out: one token of /v1/completions
 

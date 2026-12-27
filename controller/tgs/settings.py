@@ -210,7 +210,7 @@ class Deployment:
     copy_start_s: float = 180.0  # from the start of a copy until it serves. Only the replay uses it
     may_share: bool = False  # a GPU with models of other teams, while it is mostly idle
     outage_accepted: bool | None = None
-    accepted_wait_s: float = 10.0  # for a wake, or inside a full copy, before the request is refused
+    accepted_wait_s: float = 10.0  # of a request, before it is refused
     restart_limit_s: float = 60.0  # for the answers in progress, when a copy has to stop
     priority: Literal[1, 2, 3] = 2
     warm_up: WarmUp = WarmUp("/v1/completions", {"prompt": "warm up", "max_tokens": 1})

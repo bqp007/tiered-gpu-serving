@@ -82,6 +82,8 @@ compares the answers with those of a run without a pause.
   with two faults, which they showed. It stopped a healthy server when vLLM closed a connection: this caused all 67 failed
   requests in `light, one group lost`. And a request could wait at a copy that was going to sleep before it was passed on,
   so with a limit of 10 s it waited up to 13 s.
+- All runs are from before `tgs-gpu` refused a stream that has no first part when its accepted wait is over. In
+  `all busy, one group lost, later version`, such streams of the 26B model waited up to 122 s.
 - A percentile that a published file holds is the next slower request where it falls exactly between two: `p95` of 20 is
   the slowest one. `summary.py` calculates the percentiles of the traffic from the single requests.
 - A rented container has no Docker and no MIG. So both groups run in one container, a lost machine is one whose
